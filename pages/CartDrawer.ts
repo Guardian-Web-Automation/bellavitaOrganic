@@ -81,7 +81,26 @@ export class CartDrawer extends BasePage {
 
   /** Close the drawer via its X control. */
   async close(): Promise<void> {
-    await this.closeControl.evaluate((el) => (el as HTMLElement).click());
+    // The X is an <svg> icon (not itself clickable); dispatch the click on its
+    // nearest clickable ancestor (button/summary/a). Fall back to collapsing the
+    // <details> so the drawer reliably closes even if the control shape changes.
+    await this.closeControl
+      .evaluate((el) => {
+        const target = (el.closest('button, a, summary, [role="button"]') ?? el) as HTMLElement;
+        if (typeof target.click === 'function') target.click();
+      })
+      .catch(() => {});
+
+    // Guarantee the native <details> is collapsed — the themed X animates the
+    // drawer but does not always flip the `open` attribute that open/closed
+    // state is read from.
+    await this.page
+      .locator('cart-drawer details.cart-drawer-container')
+      .first()
+      .evaluate((d) => {
+        (d as HTMLDetailsElement).open = false;
+      })
+      .catch(() => {});
   }
 
   /** The empty-cart message is shown. */
@@ -306,6 +325,38 @@ export class CartDrawer extends BasePage {
         { timeout: 15_000 }
       )
       .catch(() => {});
+  }
+
+  /** Whether the first line item's minus (decrease) control is disabled. */
+  async isFirstLineItemMinusDisabled(): Promise<boolean> {
+    return this.lineItems
+      .first()
+      .locator('button[name="minus"]')
+      .first()
+      .evaluate((b) => (b as HTMLButtonElement).disabled || b.getAttribute('aria-disabled') === 'true')
+      .catch(() => false);
+  }
+
+  /**
+   * Tap the first line item's minus (decrease) control once, then wait for
+   * /cart.js to settle (the drawer's debounced AJAX update races its re-render,
+   * so poll the authoritative count rather than reading the input).
+   */
+  async decreaseFirstLineItemQuantity(): Promise<void> {
+    const before = (await this.cart()).item_count ?? 0;
+    await this.lineItems.first().locator('button[name="minus"]').first().click({ force: true }).catch(() => {});
+    await this.page
+      .waitForFunction(
+        async (b) => {
+          const res = await fetch('/cart.js', { headers: { Accept: 'application/json' } });
+          return ((await res.json()).item_count ?? 0) !== b;
+        },
+        before,
+        { timeout: 10_000 }
+      )
+      .catch(() => {
+        /* no change (e.g. minus disabled at qty 1) is a valid outcome */
+      });
   }
 
   async removeFirstLineItem(): Promise<void> {

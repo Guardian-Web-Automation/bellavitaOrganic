@@ -92,6 +92,22 @@ export class HeaderComponent extends BasePage {
     await this.cartToggle.click();
   }
 
+  // The header cart badge is a `.cart-count-bubble` rendered inside
+  // `#cart-icon-bubble`. It is ABSENT when the cart is empty and, once items are
+  // added, its first text line is the item count (e.g. "1\n1 item").
+  private readonly cartBadge = this.page.locator('#cart-icon-bubble .cart-count-bubble').first();
+
+  /**
+   * The numeric value shown on the header cart badge. Returns 0 when the badge
+   * is absent/hidden (empty cart), otherwise the leading count number.
+   */
+  async cartBadgeCount(): Promise<number> {
+    if ((await this.cartBadge.count()) === 0) return 0;
+    const txt = (await this.cartBadge.innerText().catch(() => '')).trim();
+    const m = txt.match(/\d+/);
+    return m ? parseInt(m[0], 10) : 0;
+  }
+
   async isCartDrawerOpen(): Promise<boolean> {
     return this.cartDrawerOpen
       .waitFor({ state: 'attached' })

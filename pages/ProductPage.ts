@@ -45,6 +45,11 @@ export class ProductPage extends BasePage {
     return (await this.productTitle.textContent())?.trim() ?? '';
   }
 
+  /** Whether the PDP exposes an add-to-cart control. */
+  async hasAddToCart(): Promise<boolean> {
+    return (await this.addToCartButton.count()) > 0;
+  }
+
   async priceText(): Promise<string> {
     return (await this.price.textContent())?.trim() ?? '';
   }
