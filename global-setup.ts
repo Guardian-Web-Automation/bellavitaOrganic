@@ -3,6 +3,7 @@ import path from 'path';
 import dotenv from 'dotenv';
 import { StorePasswordPage } from './pages/StorePasswordPage';
 import { CloudflareChallenge } from './pages/CloudflareChallenge';
+import { attachWebBotAuth } from './utils/webBotAuth';
 
 dotenv.config();
 
@@ -14,6 +15,11 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
 
   const browser = await chromium.launch();
   const page = await browser.newPage();
+
+  // Identify as a Cloudflare-verified bot (Web Bot Auth) so the storefront waves
+  // this run through instead of serving a managed challenge. Attached before the
+  // first navigation below.
+  await attachWebBotAuth(page.context());
 
   // The storefront is slow and rate-limits sustained traffic, so the very first
   // navigation can be slow. Use a generous timeout and retry a couple of times

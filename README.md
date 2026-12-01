@@ -28,7 +28,31 @@ STORE_PASSWORD=<storefront password, if the store is password-protected>
 
 ## Anti-bot / Cloudflare
 
-The storefront sits behind Cloudflare. Two distinct protections show up during automation:
+The storefront sits behind Cloudflare. The **preferred** way through is **Web Bot Auth**
+(below); 2Captcha remains as a fallback for the Turnstile widget. Two distinct protections
+show up during automation:
+
+0. **Web Bot Auth (preferred) — identify as a Cloudflare-*verified* bot.** We attach HTTP
+   Message Signature headers (`Signature`, `Signature-Input`, `Signature-Agent` with
+   `tag="web-bot-auth"`) to every **first-party** request, so Cloudflare recognises the run
+   and waves it through — page loads **and** the Shopify AJAX paths (`/cart.js`,
+   `/products/*.js`, `/cart/add.js`) that the managed challenge in (2) rate-limits. This is
+   wired in `utils/webBotAuth.ts`, applied in `global-setup.ts` and the per-test `context`
+   fixture (`fixtures/pages.ts`). The headers are never sent to third parties (analytics,
+   CDNs, payment), only to the storefront origin.
+
+   The signature is minted upstream and has a built-in validity window (`created`/`expires`
+   in `Signature-Input`). Paste a fresh one via `.env` (falls back to the baked-in default):
+
+   ```
+   WBA_SIGNATURE=<sig1=:...:>
+   WBA_SIGNATURE_INPUT=<sig1=(...);tag="web-bot-auth";created=...;expires=...>
+   WBA_SIGNATURE_AGENT="https://shopify.com"   # keep the quotes
+   WBA_DEBUG=1                                  # optional: log the headers per request
+   ```
+
+   When runs start getting challenged again, **refresh these values first** rather than
+   falling back to 2Captcha.
 
 1. **Turnstile "verify you are human" interstitial** — a *solvable* captcha widget that
    can gate the first page load. Set `TWO_CAPTCHA_API_KEY` in `.env` and it is solved
@@ -47,11 +71,13 @@ The storefront sits behind Cloudflare. Two distinct protections show up during a
    there is nothing to submit. Page *navigations* are not affected, only these XHR endpoints.
 
    The cart tests (`tests/08-cart-drawer.spec.ts`) and any card add-to-cart read the cart via
-   `/cart.js`, so they are the ones affected. `CartDrawer` retries and, on a challenge,
-   reloads to re-solve any Turnstile — but it cannot clear the invisible JS challenge. To run
-   the cart suite reliably, run it from **CI or a fresh/residential IP**, pace the requests,
-   or switch the cart page object to **navigation-based** operations (cart permalinks
-   `/cart/{variant_id}:{qty}` + scraping the `/cart` page), which are not rate-limited.
+   `/cart.js`, so they are the ones affected. **Web Bot Auth (0) is the primary fix for this**
+   — the signature headers are honoured on these AJAX paths too. If a challenge still slips
+   through, `CartDrawer` retries and, on a challenge, reloads to re-solve any Turnstile (it
+   cannot clear the invisible JS challenge on its own). As further fallbacks, run the cart
+   suite from **CI or a fresh/residential IP**, pace the requests, or switch the cart page
+   object to **navigation-based** operations (cart permalinks `/cart/{variant_id}:{qty}` +
+   scraping the `/cart` page), which are not rate-limited.
 
 If the store sits behind Shopify's storefront password gate, `global-setup.ts` unlocks it
 once per test run and saves the authenticated session to `auth/storefront.json`, which all
