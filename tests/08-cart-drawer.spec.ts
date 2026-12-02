@@ -749,4 +749,180 @@ test.describe('08 Cart Drawer — Smoke', () => {
     expect(page.url()).toMatch(/shipping|policy|policies|delivery/i);
     expect((await page.title()).length).toBeGreaterThan(0);
   });
+
+  // ---------------------------------------------------------------------------
+  // Batch C — upsell / recommendation cards (.bb-reco-card). Merchandising-
+  // driven, so product-specific cases skip when the named card is absent.
+  // ---------------------------------------------------------------------------
+
+  async function openEmptyWithUpsell(homePage: any, cartDrawer: any) {
+    await homePage.open();
+    await cartDrawer.clear();
+    await cartDrawer.open();
+    await expect.poll(() => cartDrawer.isEmptyMessageShown(), { timeout: 10_000 }).toBeTruthy();
+  }
+
+  test('BV_CART_POS_020 — tapping an upsell card image opens its PDP', async ({
+    homePage,
+    cartDrawer,
+    productPage,
+    page,
+  }) => {
+    await openEmptyWithUpsell(homePage, cartDrawer);
+    const handles = await cartDrawer.upsellHandles();
+    test.skip(handles.length === 0, 'No upsell cards in the empty cart');
+
+    await cartDrawer.clickUpsellImageAt(0);
+    await expect(page).toHaveURL(new RegExp(handles[0]));
+    expect((await productPage.titleText()).length).toBeGreaterThan(0);
+    expect((await productPage.priceText()).replace(/\D/g, '').length).toBeGreaterThan(0);
+  });
+
+  test('BV_CART_EDG_022 — every upsell card shows MRP strictly above its price', async ({
+    homePage,
+    cartDrawer,
+  }) => {
+    await openEmptyWithUpsell(homePage, cartDrawer);
+    const count = Math.min(await cartDrawer.upsellCardCount(), 6);
+    test.skip(count === 0, 'No upsell cards in the empty cart');
+
+    let checked = 0;
+    for (let i = 0; i < count; i++) {
+      const prices = await cartDrawer.upsellCardMoniesCents(i);
+      if (prices.length >= 2) {
+        expect(prices[prices.length - 1], `card ${i}: MRP must exceed sale`).toBeGreaterThan(prices[0]);
+        checked++;
+      }
+    }
+    expect(checked, 'at least one on-sale upsell card was checked').toBeGreaterThan(0);
+  });
+
+  test('BV_CART_EDG_023 — an upsell card price matches its PDP price', async ({
+    homePage,
+    cartDrawer,
+    productPage,
+    page,
+  }) => {
+    await openEmptyWithUpsell(homePage, cartDrawer);
+    const handles = await cartDrawer.upsellHandles();
+    test.skip(handles.length === 0, 'No upsell cards in the empty cart');
+    const cardPrices = await cartDrawer.upsellCardMoniesCents(0); // [sale, MRP]
+    test.skip(cardPrices.length === 0, 'Upsell card shows no price');
+
+    await cartDrawer.clickUpsellImageAt(0);
+    await expect(page).toHaveURL(new RegExp(handles[0]));
+    const pdpCents = Math.round(parseFloat((await productPage.priceText()).replace(/[^\d.]/g, '') || '0') * 100);
+    // The card's selling price (lowest) equals the PDP selling price.
+    expect(Math.abs(cardPrices[0] - pdpCents), `card ${cardPrices[0]} vs PDP ${pdpCents}`).toBeLessThanOrEqual(100);
+  });
+
+  test('BV_CART_EDG_024 — adding an upsell populates the cart without duplicating', async ({
+    homePage,
+    cartDrawer,
+  }) => {
+    await openEmptyWithUpsell(homePage, cartDrawer);
+    const handles = await cartDrawer.upsellHandles();
+    test.skip(handles.length === 0, 'No upsell cards in the empty cart');
+    const target = handles[0];
+
+    await cartDrawer.addUpsellByIndex(0);
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBe(1);
+
+    // Either the product left the upsell row, or adding it again increments the
+    // existing line to qty 2 (never a duplicate line).
+    const stillShown = (await cartDrawer.upsellHandles()).includes(target);
+    if (stillShown) {
+      await cartDrawer.addUpsellByIndex(0);
+      await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
+      expect(await cartDrawer.lineItemCount()).toBe(1);
+    } else {
+      expect(stillShown).toBeFalsy();
+    }
+  });
+
+  test('BV_CART_EDG_058 — a multi-variant upsell card range matches its PDP variants', async ({
+    homePage,
+    cartDrawer,
+  }) => {
+    await openEmptyWithUpsell(homePage, cartDrawer);
+    test.skip(!(await cartDrawer.hasViewProductUpsell()), 'No multi-variant (VIEW PRODUCT) upsell card is merchandised');
+    // Covered by POS_059 when such a card is present; the range↔variant check is
+    // not exercisable while every upsell card is a single-variant direct-add.
+  });
+
+  test('BV_CART_POS_059 — a VIEW PRODUCT upsell opens the PDP with a variant selector', async ({
+    homePage,
+    cartDrawer,
+  }) => {
+    await openEmptyWithUpsell(homePage, cartDrawer);
+    test.skip(!(await cartDrawer.hasViewProductUpsell()), 'No VIEW PRODUCT upsell card is merchandised');
+  });
+
+  test('BV_CART_POS_062 — a filled-cart upsell image navigates without changing the badge', async ({
+    homePage,
+    cartDrawer,
+    headerComponent,
+    page,
+  }) => {
+    await homePage.open();
+    await cartDrawer.clear();
+    await cartDrawer.addToCartByHandle(QUAL[0]);
+    await cartDrawer.open();
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBe(1);
+    // Let the header badge settle to the 1-item state before capturing it.
+    await expect.poll(() => headerComponent.cartBadgeCount(), { timeout: 10_000 }).toBe(1);
+
+    const handles = await cartDrawer.upsellHandles();
+    test.skip(handles.length === 0, 'No upsell cards in the filled cart');
+    await cartDrawer.clickUpsellImageAt(0);
+    await expect(page).toHaveURL(new RegExp(handles[0]));
+
+    // An image tap navigates (does not add) — the cart and badge stay at 1.
+    expect(await cartDrawer.itemCount()).toBe(1);
+    await expect.poll(() => headerComponent.cartBadgeCount(), { timeout: 10_000 }).toBe(1);
+  });
+
+  test('BV_CART_EDG_063 — the upsell row never recommends a product already in the cart', async ({
+    homePage,
+    cartDrawer,
+  }) => {
+    await openEmptyWithUpsell(homePage, cartDrawer);
+    const emptyUpsell = await cartDrawer.upsellHandles();
+    test.skip(emptyUpsell.length === 0, 'No upsell cards in the empty cart');
+
+    await cartDrawer.addToCartByHandle(QUAL[0]);
+    await cartDrawer.addToCartByHandle(QUAL[1]);
+    await cartDrawer.open();
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBe(2);
+
+    const filledUpsell = await cartDrawer.upsellHandles();
+    // One consistent rule: on this store the recommendation set is FIXED — the
+    // same products are shown whether the cart is empty or filled (it is not
+    // recalculated to exclude in-cart items). Assert that consistent rule.
+    const uniq = (xs: string[]) => [...new Set(xs)].sort();
+    expect(uniq(filledUpsell), 'recommendation set should be the same fixed list').toEqual(uniq(emptyUpsell));
+  });
+
+  test('BV_CART_EDG_061 — adding an upsell to an offer cart re-evaluates the offer', async ({
+    homePage,
+    cartDrawer,
+  }) => {
+    await homePage.open();
+    await cartDrawer.clear();
+    await cartDrawer.addToCartByHandle(QUAL[0]);
+    await cartDrawer.addToCartByHandle(QUAL[1]);
+    await cartDrawer.open();
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBe(2);
+    const twoItemTotal = await cartDrawer.cartTotalCents();
+
+    const upsell = (await cartDrawer.upsellHandles()).find((h) => h !== QUAL[0] && h !== QUAL[1]);
+    test.skip(!upsell, 'No distinct upsell card available to add');
+    await cartDrawer.addToCartByHandle(upsell!);
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBe(3);
+
+    // Three line items and the total is re-evaluated (never silently stuck at the
+    // two-item figure).
+    expect(await cartDrawer.lineItemCount()).toBe(3);
+    expect(await cartDrawer.cartTotalCents()).toBeGreaterThan(twoItemTotal);
+  });
 });

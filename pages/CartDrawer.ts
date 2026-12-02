@@ -134,6 +134,59 @@ export class CartDrawer extends BasePage {
     return (await this.upsellCard(handle).count()) > 0;
   }
 
+  // Recommendation ("upsell") cards shown in the drawer, in empty and filled
+  // states: `.bb-reco-card` inside `.cart-recommendations`.
+  private readonly recoCards = this.page.locator('.cart-recommendations .bb-reco-card, #mini-cart .bb-reco-card');
+
+  async upsellCardCount(): Promise<number> {
+    return this.recoCards.count();
+  }
+
+  /** Product handles of the first `limit` upsell cards, in order. */
+  async upsellHandles(limit = 20): Promise<string[]> {
+    const hrefs = await this.recoCards
+      .locator('a[href*="/products/"]')
+      .evaluateAll((as) => (as as HTMLAnchorElement[]).map((a) => a.getAttribute('href') ?? ''));
+    return hrefs
+      .map((h) => h.split('/products/')[1]?.split('?')[0] ?? '')
+      .filter(Boolean)
+      .slice(0, limit);
+  }
+
+  /** Distinct price values (cents) on the nth upsell card, ascending [sale, MRP]. */
+  async upsellCardMoniesCents(index = 0): Promise<number[]> {
+    const texts = await this.recoCards.nth(index).locator('.money').allInnerTexts().catch(() => [] as string[]);
+    const cents = texts
+      .map((t) => (t.replace(/,/g, '').match(/\d+(?:\.\d+)?/) ?? [''])[0])
+      .filter(Boolean)
+      .map((n) => Math.round(parseFloat(n) * 100));
+    return [...new Set(cents)].sort((a, b) => a - b);
+  }
+
+  /** Whether any upsell card exposes a "VIEW PRODUCT" control (multi-variant). */
+  async hasViewProductUpsell(): Promise<boolean> {
+    return (await this.recoCards.filter({ hasText: /view product/i }).count()) > 0;
+  }
+
+  /** DOM-click the product image/link of the nth upsell card. */
+  async clickUpsellImageAt(index = 0): Promise<void> {
+    await this.recoCards
+      .nth(index)
+      .locator('a[href*="/products/"]')
+      .first()
+      .evaluate((a) => (a as HTMLAnchorElement).click());
+  }
+
+  /** Tap ADD TO CART on the nth upsell card (inner button DOM-click). */
+  async addUpsellByIndex(index = 0): Promise<void> {
+    const add = this.recoCards.nth(index).locator('add-to-cart, button[name="add"]').filter({ visible: true }).first();
+    await add.evaluate((el) => {
+      const inner = (el.querySelector('.button, button, a') as HTMLElement) || (el as HTMLElement);
+      inner.scrollIntoView({ block: 'center' });
+      inner.click();
+    });
+  }
+
   /** Tap ADD TO CART on the drawer upsell card for the given product handle. */
   async addUpsellToCart(handle: string): Promise<void> {
     const card = this.upsellCard(handle);
