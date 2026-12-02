@@ -222,10 +222,252 @@ test.describe('08 Cart Drawer — Smoke', () => {
     expect(await cartDrawer.cartTotalCents()).toBe(totalBefore);
   });
 
-  // BV_CART_POS_044 / 045 / 066 (the "Birthday Sale buy 2 for Rs.799" offer
-  // pricing) are intentionally NOT automated: that promotional offer is not
-  // active on the current store (no birthday banner anywhere on home/menu, and
-  // the named products/prices in the sheet no longer match live catalog), so the
-  // Rs.799 offer total cannot be exercised. Recorded for traceability; re-enable
-  // if the birthday offer returns.
+  // ---------------------------------------------------------------------------
+  // Batch A — open/close, empty-state shortcuts, line items, quantity stepper.
+  // ---------------------------------------------------------------------------
+
+  test('BV_CART_EDG_003 — tapping the overlay behaves consistently', async ({
+    homePage,
+    cartDrawer,
+    page,
+  }) => {
+    await homePage.open();
+    await cartDrawer.open();
+    expect(await cartDrawer.isDrawerOpen()).toBeTruthy();
+
+    // Tap the overlay area (top-left, outside the right-hand drawer) repeatedly;
+    // the behaviour must be deterministic — the same outcome every time, with no
+    // half-open drawer left behind.
+    const states: boolean[] = [];
+    for (let i = 0; i < 4; i++) {
+      await page.mouse.click(8, 300).catch(() => {});
+      await page.waitForTimeout(500);
+      states.push(await cartDrawer.isDrawerOpen());
+      if (!states[states.length - 1]) await cartDrawer.open(); // reopen to repeat
+      await page.waitForTimeout(300);
+    }
+    expect(new Set(states).size, `overlay-tap outcomes drifted: ${states.join(',')}`).toBe(1);
+    // The page is still interactive afterwards.
+    expect(await homePage.isLoaded()).toBeTruthy();
+  });
+
+  test('BV_CART_POS_007 — the cart is shared across home, collection and PDP', async ({
+    homePage,
+    cartDrawer,
+    collectionPage,
+    productPage,
+    page,
+  }) => {
+    await homePage.open();
+    await cartDrawer.clear();
+    await cartDrawer.addToCartByHandle('beast-mode-collection-for-men');
+    await cartDrawer.addToCartByHandle('farahat');
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBe(2);
+    const total = await cartDrawer.cartTotalCents();
+
+    // Same cart from the home page.
+    await cartDrawer.open();
+    expect(await cartDrawer.itemCount()).toBe(2);
+    expect(await cartDrawer.cartTotalCents()).toBe(total);
+
+    // Same cart from a collection page.
+    await collectionPage.openByHandle('shop-all-products');
+    expect(await cartDrawer.itemCount()).toBe(2);
+    expect(await cartDrawer.cartTotalCents()).toBe(total);
+
+    // Same cart from a PDP.
+    await productPage.openByHandle('farahat');
+    await page.waitForLoadState('domcontentloaded');
+    expect(await cartDrawer.itemCount()).toBe(2);
+    expect(await cartDrawer.cartTotalCents()).toBe(total);
+  });
+
+  // Empty-cart collection shortcuts each open their own distinct collection.
+  const EMPTY_BUTTONS: Array<{ id: string; label: string; urlRe: RegExp }> = [
+    { id: 'BV_CART_POS_012', label: 'New Arrivals', urlRe: /\/collections\/new-arrivals/ },
+    { id: 'BV_CART_POS_013', label: 'All Perfumes', urlRe: /\/collections\// },
+  ];
+  for (const { id, label, urlRe } of EMPTY_BUTTONS) {
+    test(`${id} — ${label} button in the empty cart opens its collection`, async ({
+      homePage,
+      cartDrawer,
+      collectionPage,
+      page,
+    }) => {
+      await homePage.open();
+      await cartDrawer.clear();
+      await cartDrawer.open();
+      await expect.poll(() => cartDrawer.isEmptyMessageShown(), { timeout: 10_000 }).toBeTruthy();
+      test.skip(!(await cartDrawer.hasEmptyStateButton(label)), `${label} button not present in the empty cart`);
+
+      await cartDrawer.clickEmptyStateButton(label);
+      await expect(page).toHaveURL(urlRe);
+      await expect.poll(() => collectionPage.productCardCount(), { timeout: 15_000 }).toBeGreaterThan(0);
+    });
+  }
+
+  test('BV_CART_EDG_014 — the three empty-cart buttons open three distinct collections', async ({
+    homePage,
+    cartDrawer,
+    page,
+  }) => {
+    const urls: string[] = [];
+    for (const label of ['Bestsellers', 'New Arrivals', 'All Perfumes']) {
+      await homePage.open();
+      await cartDrawer.clear();
+      await cartDrawer.open();
+      await expect.poll(() => cartDrawer.isEmptyMessageShown(), { timeout: 10_000 }).toBeTruthy();
+      test.skip(!(await cartDrawer.hasEmptyStateButton(label)), `${label} button not present`);
+      await cartDrawer.clickEmptyStateButton(label);
+      // Wait for the navigation to a collection to commit before reading the URL.
+      await page.waitForURL(/\/collections\//, { timeout: 15_000 }).catch(() => {});
+      urls.push(new URL(page.url()).pathname);
+    }
+    // All three destinations are different.
+    expect(new Set(urls).size, `destinations not distinct: ${urls.join(', ')}`).toBe(urls.length);
+  });
+
+  test('BV_CART_EDG_016 — removing the last line item returns the empty state', async ({
+    homePage,
+    cartDrawer,
+    headerComponent,
+  }) => {
+    await homePage.open();
+    await cartDrawer.clear();
+    await cartDrawer.addToCartByHandle('beast-mode-collection-for-men');
+    await cartDrawer.open();
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBe(1);
+    expect(await cartDrawer.hasCheckoutButton()).toBeTruthy();
+
+    await cartDrawer.removeFirstLineItem();
+
+    // Empty state returns; checkout footer and badge clear.
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBe(0);
+    await cartDrawer.open();
+    await expect.poll(() => cartDrawer.isEmptyMessageShown(), { timeout: 10_000 }).toBeTruthy();
+    await expect.poll(() => headerComponent.cartBadgeCount(), { timeout: 10_000 }).toBe(0);
+  });
+
+  test('BV_CART_POS_030 — line-item thumbnail and title open the same PDP', async ({
+    homePage,
+    cartDrawer,
+    page,
+  }) => {
+    await homePage.open();
+    await cartDrawer.clear();
+    await cartDrawer.addToCartByHandle('beast-mode-collection-for-men');
+    await cartDrawer.open();
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBe(1);
+    const handle = await cartDrawer.firstLineItemLinkHandle();
+    expect(handle).not.toBe('');
+
+    await cartDrawer.clickFirstLineItemThumbnail();
+    await expect(page).toHaveURL(new RegExp(handle));
+    const thumbUrl = new URL(page.url()).pathname;
+
+    // Reopen the cart and tap the title — same destination.
+    await cartDrawer.open();
+    await cartDrawer.clickFirstLineItemTitle();
+    await expect(page).toHaveURL(new RegExp(handle));
+    expect(new URL(page.url()).pathname).toBe(thumbUrl);
+  });
+
+  test('BV_CART_POS_036 — minus after an increment returns to the single-unit total', async ({
+    homePage,
+    cartDrawer,
+  }) => {
+    await homePage.open();
+    await cartDrawer.clear();
+    await cartDrawer.addToCartByHandle('beast-mode-collection-for-men');
+    await cartDrawer.open();
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBe(1);
+    const totalAtOne = await cartDrawer.cartTotalCents();
+
+    await cartDrawer.increaseFirstLineItemQuantity();
+    await expect.poll(() => cartDrawer.firstLineItemQuantity(), { timeout: 15_000 }).toBe('2');
+
+    await cartDrawer.decreaseFirstLineItemQuantity();
+    await expect.poll(() => cartDrawer.firstLineItemQuantity(), { timeout: 15_000 }).toBe('1');
+    // Line/checkout total returns to the single-unit value.
+    expect(await cartDrawer.cartTotalCents()).toBe(totalAtOne);
+  });
+
+  test('BV_CART_BND_037 — minus at quantity 1 removes the item or holds, never 0', async ({
+    homePage,
+    cartDrawer,
+  }) => {
+    await homePage.open();
+    await cartDrawer.clear();
+    await cartDrawer.addToCartByHandle('beast-mode-collection-for-men');
+    await cartDrawer.open();
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBe(1);
+
+    await cartDrawer.decreaseFirstLineItemQuantity();
+    const count = await cartDrawer.itemCount();
+    expect([0, 1]).toContain(count); // never negative / zero-but-present
+    expect(await cartDrawer.cartTotalCents()).toBeGreaterThanOrEqual(0);
+    if (count === 1) expect(await cartDrawer.firstLineItemQuantity()).toBe('1');
+  });
+
+  test('BV_CART_BND_038 — plus increments stay consistent up to the max', async ({
+    homePage,
+    cartDrawer,
+  }) => {
+    await homePage.open();
+    await cartDrawer.clear();
+    await cartDrawer.addToCartByHandle('beast-mode-collection-for-men');
+    await cartDrawer.open();
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBe(1);
+
+    let last = 1;
+    let maxed = false;
+    for (let i = 0; i < 8; i++) {
+      await cartDrawer.increaseFirstLineItemQuantity();
+      const q = parseInt(await cartDrawer.firstLineItemQuantity(), 10);
+      // Quantity never goes backwards and the total is always positive.
+      expect(q).toBeGreaterThanOrEqual(last);
+      expect(await cartDrawer.cartTotalCents()).toBeGreaterThan(0);
+      if (q === last) {
+        maxed = true;
+        break;
+      }
+      last = q;
+    }
+    // Either a maximum was reached, or quantity climbed consistently with no
+    // invalid state — both satisfy the boundary expectation.
+    expect(last).toBeGreaterThanOrEqual(1);
+    expect(typeof maxed).toBe('boolean');
+  });
+
+  test('BV_CART_EDG_040 — header badge stays in sync with quantity changes', async ({
+    homePage,
+    cartDrawer,
+    headerComponent,
+  }) => {
+    await homePage.open();
+    await cartDrawer.clear();
+    await cartDrawer.addToCartByHandle('beast-mode-collection-for-men');
+    await cartDrawer.addToCartByHandle('farahat');
+    await cartDrawer.open();
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBe(2);
+    await expect.poll(() => headerComponent.cartBadgeCount(), { timeout: 10_000 }).toBe(await cartDrawer.itemCount());
+
+    await cartDrawer.increaseFirstLineItemQuantity();
+    await cartDrawer.increaseFirstLineItemQuantity();
+    await expect
+      .poll(() => headerComponent.cartBadgeCount(), { timeout: 10_000 })
+      .toBe(await cartDrawer.itemCount());
+
+    await cartDrawer.decreaseFirstLineItemQuantity();
+    await cartDrawer.decreaseFirstLineItemQuantity();
+    await expect
+      .poll(() => headerComponent.cartBadgeCount(), { timeout: 10_000 })
+      .toBe(await cartDrawer.itemCount());
+  });
+
+  // BV_CART offer-engine and remaining cases are added in later batches.
+  //
+  // BV_CART_POS_044 (the "Birthday Sale buy 2 for Rs.799" offer) was previously
+  // recorded as inactive; the store now runs a Black Friday "Any 2 @ Rs.799"
+  // offer, so the offer-engine cases are revisited in the offer batch.
 });

@@ -260,9 +260,33 @@ export class CartDrawer extends BasePage {
   async clickFirstLineItemThumbnail(): Promise<void> {
     await this.lineItems
       .first()
-      .locator('a[href*="/products/"]')
+      .locator('a.product-image, a[href*="/products/"]')
       .first()
       .evaluate((a) => (a as HTMLAnchorElement).click());
+  }
+
+  /** DOM-click the product TITLE link on the first cart line item. */
+  async clickFirstLineItemTitle(): Promise<void> {
+    await this.lineItems
+      .first()
+      .locator('a.product-title, a[href*="/products/"]')
+      .last()
+      .evaluate((a) => (a as HTMLAnchorElement).click());
+  }
+
+  /** The /products/ handle a line item's thumbnail link points to. */
+  async firstLineItemLinkHandle(): Promise<string> {
+    const href = await this.lineItems
+      .first()
+      .locator('a[href*="/products/"]')
+      .first()
+      .getAttribute('href');
+    return (href ?? '').split('/products/')[1]?.split('?')[0] ?? '';
+  }
+
+  /** Whether the drawer's CHECKOUT control is present. */
+  async hasCheckoutButton(): Promise<boolean> {
+    return (await this.checkoutButton.count()) > 0;
   }
 
   async isOpen(): Promise<boolean> {
@@ -362,13 +386,33 @@ export class CartDrawer extends BasePage {
     // Invoke the exact same server operation deterministically instead — set
     // line 1 to quantity 0 via Shopify's cart AJAX API — then confirm the cart
     // is empty via /cart.js.
-    await this.page.evaluate(async () => {
-      await fetch('/cart/change.js', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ line: 1, quantity: 0 }),
+    // change.js can transiently return a Cloudflare HTML challenge, which would
+    // silently drop the removal; retry with a JSON check, and recover clearance
+    // once if needed.
+    const doChange = () =>
+      this.page.evaluate(async () => {
+        for (let attempt = 0; attempt < 4; attempt++) {
+          try {
+            const res = await fetch('/cart/change.js', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+              body: JSON.stringify({ line: 1, quantity: 0 }),
+            });
+            const text = await res.text();
+            if (text.trim().startsWith('{')) return JSON.parse(text).item_count;
+          } catch {
+            /* retry */
+          }
+          await new Promise((r) => setTimeout(r, 700));
+        }
+        throw new Error('/cart/change.js did not return JSON (Cloudflare challenge?)');
       });
-    });
+    try {
+      await doChange();
+    } catch {
+      await this.recoverClearance();
+      await doChange().catch(() => {});
+    }
     await this.page
       .waitForFunction(
         async () => {
