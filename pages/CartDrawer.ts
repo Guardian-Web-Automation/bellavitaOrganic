@@ -304,6 +304,37 @@ export class CartDrawer extends BasePage {
     return (await this.cart()).total_price ?? 0;
   }
 
+  /** The pre-discount total (sum of original line prices) in cents. */
+  async cartOriginalTotalCents(): Promise<number> {
+    const c = (await this.cart()) as unknown as { original_total_price?: number };
+    return c.original_total_price ?? 0;
+  }
+
+  /** Final (post-offer) line prices, in cents, in cart order. */
+  async lineFinalPricesCents(): Promise<number[]> {
+    const c = (await this.cart()) as unknown as {
+      items?: Array<{ final_line_price?: number }>;
+    };
+    return (c.items ?? []).map((i) => i.final_line_price ?? 0);
+  }
+
+  /** Original (pre-offer) line prices, in cents, in cart order. */
+  async lineOriginalPricesCents(): Promise<number[]> {
+    const c = (await this.cart()) as unknown as {
+      items?: Array<{ original_line_price?: number; price?: number; quantity?: number }>;
+    };
+    return (c.items ?? []).map(
+      (i) => i.original_line_price ?? (i.price ?? 0) * (i.quantity ?? 1)
+    );
+  }
+
+  /** Whether the nth line item is discounted (offer applied: final < original). */
+  async lineHasDiscount(index = 0): Promise<boolean> {
+    const finals = await this.lineFinalPricesCents();
+    const origs = await this.lineOriginalPricesCents();
+    return (finals[index] ?? 0) < (origs[index] ?? 0);
+  }
+
   async lineItemCount(): Promise<number> {
     return (await this.cart()).items?.length ?? 0;
   }
