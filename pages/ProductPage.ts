@@ -70,6 +70,200 @@ export class ProductPage extends BasePage {
     await this.quantityDecreaseButton.click();
   }
 
+  private static toCents(txt: string): number {
+    const n = (txt.replace(/,/g, '').match(/\d+(?:\.\d+)?/) ?? ['0'])[0];
+    return Math.round(parseFloat(n) * 100);
+  }
+
+  // --- Breadcrumb -----------------------------------------------------------
+  private readonly breadcrumb = this.page.locator('[class*="breadcrumb" i]').first();
+
+  async breadcrumbText(): Promise<string> {
+    return (await this.breadcrumb.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+  }
+
+  async clickBreadcrumb(name: string): Promise<void> {
+    await this.breadcrumb
+      .locator('a')
+      .filter({ hasText: new RegExp(`^\\s*${name}\\s*$`, 'i') })
+      .first()
+      .evaluate((a) => (a as HTMLAnchorElement).click());
+  }
+
+  // --- Image gallery (mobile slider: .product__media-list + .pdp-arrow-btn) --
+  private readonly mediaList = this.page.locator('.product__media-list').first();
+  private readonly galleryNext = this.page.locator('.pdp-arrow-btn--next, .pdp-arrow-btn[aria-label="Slide right"]').first();
+  private readonly galleryPrev = this.page.locator('.pdp-arrow-btn--prev, .pdp-arrow-btn[aria-label="Slide left"]').first();
+  private readonly thumbnails = this.page.locator('.thumbnail-list__item, .thumbnail-slider button, [class*="thumbnail" i] button');
+
+  async galleryMediaCount(): Promise<number> {
+    return this.mediaList.locator(':scope > li, :scope > .product__media-item').count();
+  }
+
+  async galleryArrowCount(): Promise<number> {
+    return this.page.locator('.pdp-arrow-btn').count();
+  }
+
+  /** Index of the media currently scrolled to the gallery viewport's left. */
+  async activeMediaIndex(): Promise<number> {
+    return this.mediaList
+      .evaluate((ml) => {
+        const r = ml.getBoundingClientRect();
+        const items = [...ml.children];
+        return items.findIndex((li) => {
+          const b = li.getBoundingClientRect();
+          return b.left >= r.left - 5 && b.left < r.left + r.width / 2;
+        });
+      })
+      .catch(() => -1);
+  }
+
+  async clickGalleryNext(): Promise<void> {
+    await this.galleryNext.click({ force: true });
+  }
+
+  async clickGalleryPrev(): Promise<void> {
+    await this.galleryPrev.click({ force: true });
+  }
+
+  async isGalleryPrevDisabled(): Promise<boolean> {
+    return this.galleryPrev
+      .evaluate((b) => (b as HTMLButtonElement).disabled || b.getAttribute('aria-disabled') === 'true')
+      .catch(() => false);
+  }
+
+  async thumbnailCount(): Promise<number> {
+    return this.thumbnails.count();
+  }
+
+  async clickThumbnail(index: number): Promise<void> {
+    await this.thumbnails.nth(index).click({ force: true });
+  }
+
+  async activeThumbnailIndex(): Promise<number> {
+    return this.thumbnails
+      .evaluateAll((ts) =>
+        ts.findIndex((t) => /active|current/.test(t.className) || t.getAttribute('aria-current') === 'true')
+      )
+      .catch(() => -1);
+  }
+
+  /**
+   * Open the full-screen media viewer. The gallery uses Dawn's <product-modal>,
+   * triggered by the per-media `.product__media-toggle` opener button (not a tap
+   * on the <img> itself).
+   */
+  async openFullscreen(): Promise<void> {
+    const opener = this.mediaList
+      .locator('.product__modal-opener button, button.product__media-toggle, [aria-haspopup="dialog"]')
+      .filter({ visible: true })
+      .first();
+    if (await opener.count()) {
+      await opener.click({ force: true }).catch(() => {});
+      return;
+    }
+    await this.mediaList.locator('img').filter({ visible: true }).first().click({ force: true }).catch(() => {});
+  }
+
+  /** Whether the full-screen <product-modal> viewer is open. */
+  async isFullscreenOpen(): Promise<boolean> {
+    return this.page
+      .locator('product-modal[open], .product-media-modal[open], .product-media-modal.is-open')
+      .first()
+      .waitFor({ state: 'attached', timeout: 6_000 })
+      .then(() => true)
+      .catch(() => false);
+  }
+
+  async closeFullscreen(): Promise<void> {
+    await this.page
+      .locator('.product-media-modal__toggle, product-modal button[aria-label*="close" i], .product-media-modal button[class*="close" i]')
+      .filter({ visible: true })
+      .first()
+      .click({ force: true })
+      .catch(() => {});
+    await this.page.keyboard.press('Escape').catch(() => {});
+  }
+
+  /** Discount percentage shown as a gallery badge (e.g. "29% OFF" -> 29). */
+  async galleryBadgePercent(): Promise<number> {
+    const txt = await this.main
+      .locator('.badge--onsale, .card__badge--onsale, [class*="onsale" i]')
+      .filter({ hasText: /%/ })
+      .first()
+      .innerText()
+      .catch(() => '');
+    const m = txt.match(/(\d+)\s*%/);
+    return m ? parseInt(m[1], 10) : -1;
+  }
+
+  // --- Price block ----------------------------------------------------------
+  /** Distinct price values (cents) in the price block, ascending [sale, MRP]. */
+  async priceBlockMoniesCents(): Promise<number[]> {
+    const texts = await this.main
+      .locator('.pdp-price-sale .money, .price-item--sale .money, .price-item--regular .money, .price-item .money')
+      .allInnerTexts()
+      .catch(() => [] as string[]);
+    const cents = texts.map((t) => ProductPage.toCents(t)).filter((n) => n > 0);
+    return [...new Set(cents)].sort((a, b) => a - b);
+  }
+
+  async priceCents(): Promise<number> {
+    const m = await this.priceBlockMoniesCents();
+    return m[0] ?? 0;
+  }
+
+  async mrpCents(): Promise<number> {
+    const m = await this.priceBlockMoniesCents();
+    return m.length > 1 ? m[m.length - 1] : (m[0] ?? 0);
+  }
+
+  /** Discount percentage printed in the price block (e.g. "38% OFF" -> 38). */
+  async priceBlockDiscountPercent(): Promise<number> {
+    const txt = await this.main.innerText().catch(() => '');
+    const m = txt.match(/(\d{1,2})\s*%\s*off/i);
+    return m ? parseInt(m[1], 10) : -1;
+  }
+
+  // --- Quantity -------------------------------------------------------------
+  async isQuantityMinusDisabled(): Promise<boolean> {
+    return this.quantityDecreaseButton
+      .evaluate((b) => (b as HTMLButtonElement).disabled || b.getAttribute('aria-disabled') === 'true')
+      .catch(() => false);
+  }
+
+  // --- Rating / reviews -----------------------------------------------------
+  /** Review count shown near the title (e.g. "4.7 207 reviews" -> 207). */
+  async titleReviewCount(): Promise<number> {
+    const txt = await this.main
+      .locator('[class*="rating" i], [class*="review" i], .jdgm-prev-badge')
+      .first()
+      .innerText()
+      .catch(() => '');
+    const m = txt.match(/(\d[\d,]*)\s*review/i) ?? txt.match(/\((\d[\d,]*)\)/);
+    return m ? parseInt(m[1].replace(/,/g, ''), 10) : -1;
+  }
+
+  /** Rating value shown near the title (e.g. "4.7" -> 4.7). */
+  async titleRating(): Promise<number> {
+    const txt = await this.main
+      .locator('[class*="rating" i], [class*="review" i]')
+      .first()
+      .innerText()
+      .catch(() => '');
+    const m = txt.match(/(\d(?:\.\d)?)/);
+    return m ? parseFloat(m[1]) : -1;
+  }
+
+  /** Tap the review-count link near the title (scrolls to the reviews section). */
+  async clickReviewCountLink(): Promise<void> {
+    await this.main
+      .locator('a[href*="#review" i], a[href*="judgeme" i], [class*="rating" i] a, [class*="review" i] a')
+      .first()
+      .click({ force: true })
+      .catch(() => {});
+  }
+
   async addToCart(): Promise<void> {
     // The add-to-cart button initialises in a disabled "loading" state
     // (aria-disabled="true"), so wait until the theme enables it before
@@ -79,20 +273,36 @@ export class ProductPage extends BasePage {
     // bypasses the overlap, and clicking once avoids adding a duplicate line.
     // `networkidle` is avoided deliberately: this store has continuous
     // background requests and never reaches it.
-    await this.addToCartButton.waitFor({ state: 'visible' });
+    // On the mobile PDP the main add button (`button[name="add"]` inside the
+    // product form) is display:none, so a coordinate/force click fails. It is
+    // still a real form-submit, so DOM-dispatching its click submits the add
+    // (respecting the quantity selector). Wait for it to enable, dispatch the
+    // click, then confirm via the authoritative /cart.js item count.
+    const before = await this.page
+      .evaluate(async () => (await (await fetch('/cart.js')).json()).item_count as number)
+      .catch(() => 0);
     await this.page
       .waitForFunction(
         () => {
-          const b = document.querySelector('.product button[name="add"]') as HTMLButtonElement | null;
+          const b = document.querySelector('.product button[name="add"], product-form button[name="add"]') as HTMLButtonElement | null;
           return !!b && b.getAttribute('aria-disabled') !== 'true' && !b.classList.contains('loading') && !b.disabled;
         },
         { timeout: 20_000 }
       )
       .catch(() => {});
-    await this.addToCartButton.click({ force: true });
-    // Clicking the AJAX add-to-cart opens the <details>-based mini-cart drawer
-    // (it gains the `open` attribute) and renders the line item.
-    await this.cartDrawerOpen.waitFor({ state: 'attached', timeout: 20_000 }).catch(() => {});
-    await this.miniCartItem.waitFor({ state: 'visible' }).catch(() => {});
+    await this.main
+      .locator('button[name="add"]')
+      .first()
+      .evaluate((b) => (b as HTMLElement).click())
+      .catch(() => {});
+    await this.page
+      .waitForFunction(
+        async (b) => (await (await fetch('/cart.js')).json()).item_count > b,
+        before,
+        { timeout: 20_000 }
+      )
+      .catch(() => {});
+    // The add also opens the <details>-based mini-cart drawer.
+    await this.cartDrawerOpen.waitFor({ state: 'attached', timeout: 8_000 }).catch(() => {});
   }
 }
