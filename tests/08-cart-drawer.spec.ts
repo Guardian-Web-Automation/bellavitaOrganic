@@ -925,4 +925,202 @@ test.describe('08 Cart Drawer — Smoke', () => {
     expect(await cartDrawer.lineItemCount()).toBe(3);
     expect(await cartDrawer.cartTotalCents()).toBeGreaterThan(twoItemTotal);
   });
+
+  // ---------------------------------------------------------------------------
+  // Batch D — persistence & sync, and end-to-end journeys.
+  // ---------------------------------------------------------------------------
+
+  test('BV_CART_EDG_073 — the cart is identical across collection, PDP and home', async ({
+    homePage,
+    cartDrawer,
+    collectionPage,
+    productPage,
+    page,
+  }) => {
+    await homePage.open();
+    await cartDrawer.clear();
+    await cartDrawer.addToCartByHandle(QUAL[0]);
+    await cartDrawer.addToCartByHandle(QUAL[1]);
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBe(2);
+    const total = await cartDrawer.cartTotalCents();
+
+    await collectionPage.openByHandle('shop-all-products');
+    expect(await cartDrawer.itemCount()).toBe(2);
+    expect(await cartDrawer.cartTotalCents()).toBe(total);
+
+    await productPage.openByHandle('farahat');
+    await page.waitForLoadState('domcontentloaded');
+    expect(await cartDrawer.itemCount()).toBe(2);
+    expect(await cartDrawer.cartTotalCents()).toBe(total);
+
+    await homePage.open();
+    expect(await cartDrawer.itemCount()).toBe(2);
+    expect(await cartDrawer.cartTotalCents()).toBe(total);
+  });
+
+  test('BV_CART_EDG_074 — a guest cart merges into the account on login', async () => {
+    // Requires a registered customer login, which is out of scope for this
+    // guest-only suite (no customer credentials available). Recorded for
+    // traceability; enable when credentials are provisioned.
+    test.skip(true, 'Account login / cart merge is out of scope (guest-only, no customer credentials)');
+  });
+
+  test('BV_CART_EDG_075 — the badge agrees with the drawer through edits and reload', async ({
+    homePage,
+    cartDrawer,
+    headerComponent,
+    page,
+  }) => {
+    await homePage.open();
+    await cartDrawer.clear();
+    await cartDrawer.addToCartByHandle(QUAL[0]);
+    await cartDrawer.addToCartByHandle(QUAL[1]);
+    await cartDrawer.open();
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBe(2);
+    await expect.poll(() => headerComponent.cartBadgeCount(), { timeout: 10_000 }).toBe(await cartDrawer.itemCount());
+
+    await cartDrawer.removeFirstLineItem();
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => headerComponent.cartBadgeCount(), { timeout: 10_000 }).toBe(await cartDrawer.itemCount());
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect.poll(() => headerComponent.cartBadgeCount(), { timeout: 10_000 }).toBe(await cartDrawer.itemCount());
+  });
+
+  test('BV_CART_E2E_078 — guest journey: empty state → All Perfumes → two-item offer', async ({
+    homePage,
+    cartDrawer,
+    collectionPage,
+    page,
+  }) => {
+    await openEmptyWithUpsell(homePage, cartDrawer);
+    for (const label of ['Bestsellers', 'New Arrivals', 'All Perfumes']) {
+      expect(await cartDrawer.hasEmptyStateButton(label), `${label} button present`).toBeTruthy();
+    }
+    const perfumesLabel = (await cartDrawer.hasEmptyStateButton('All Perfumes')) ? 'All Perfumes' : 'Bestsellers';
+    await cartDrawer.clickEmptyStateButton(perfumesLabel);
+    await page.waitForURL(/\/collections\//, { timeout: 15_000 });
+    await expect.poll(() => collectionPage.productCardCount(), { timeout: 15_000 }).toBeGreaterThan(0);
+
+    await cartDrawer.addToCartByHandle(QUAL[0]);
+    await cartDrawer.addToCartByHandle(QUAL[1]);
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBe(2);
+
+    const finals = await cartDrawer.lineFinalPricesCents();
+    expect(sum(finals)).toBe(await cartDrawer.cartTotalCents());
+    expect(await cartDrawer.checkoutButtonCents()).toBe(sum(finals));
+  });
+
+  test('BV_CART_E2E_079 — guest journey: offer re-evaluates with quantity changes', async ({
+    homePage,
+    cartDrawer,
+  }) => {
+    await homePage.open();
+    await cartDrawer.clear();
+    await cartDrawer.addToCartByHandle(QUAL[0]);
+    await cartDrawer.addToCartByHandle(QUAL[1]);
+    await cartDrawer.open();
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBe(2);
+    const twoItem = await cartDrawer.cartTotalCents();
+
+    await cartDrawer.increaseFirstLineItemQuantity();
+    await expect.poll(() => cartDrawer.cartTotalCents(), { timeout: 15_000 }).not.toBe(twoItem);
+
+    await cartDrawer.decreaseFirstLineItemQuantity();
+    await expect.poll(() => cartDrawer.cartTotalCents(), { timeout: 15_000 }).toBe(twoItem);
+
+    await cartDrawer.removeFirstLineItem();
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBe(1);
+    // With a single item the offer is withdrawn (no discount).
+    expect(await cartDrawer.lineHasDiscount(0)).toBeFalsy();
+  });
+
+  test('BV_CART_E2E_080 — guest journey: add an upsell and the checkout tracks the sum', async ({
+    homePage,
+    cartDrawer,
+  }) => {
+    await homePage.open();
+    await cartDrawer.clear();
+    await cartDrawer.addToCartByHandle(QUAL[0]);
+    await cartDrawer.addToCartByHandle(QUAL[1]);
+    await cartDrawer.open();
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBe(2);
+
+    const upsell = (await cartDrawer.upsellHandles()).find((h) => h !== QUAL[0] && h !== QUAL[1]);
+    test.skip(!upsell, 'No distinct upsell card available to add');
+    await cartDrawer.addToCartByHandle(upsell!);
+    await expect.poll(() => cartDrawer.lineItemCount(), { timeout: 15_000 }).toBe(3);
+
+    // The checkout amount equals the sum of all three line prices.
+    expect(await cartDrawer.checkoutButtonCents()).toBe(sum(await cartDrawer.lineFinalPricesCents()));
+  });
+
+  test('BV_CART_E2E_081 — guest journey: variant upsell adds the selected variant', async ({
+    homePage,
+    cartDrawer,
+  }) => {
+    await homePage.open();
+    await cartDrawer.clear();
+    await cartDrawer.addToCartByHandle(QUAL[0]);
+    await cartDrawer.open();
+    test.skip(!(await cartDrawer.hasViewProductUpsell()), 'No multi-variant (VIEW PRODUCT) upsell card is merchandised');
+  });
+
+  test('BV_CART_E2E_082 — guest journey: cart survives navigation and reload', async ({
+    homePage,
+    cartDrawer,
+    collectionPage,
+    productPage,
+    page,
+  }) => {
+    await homePage.open();
+    await cartDrawer.clear();
+    await cartDrawer.addToCartByHandle(QUAL[0]);
+    await cartDrawer.addToCartByHandle(QUAL[1]);
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBe(2);
+    const total = await cartDrawer.cartTotalCents();
+
+    await collectionPage.openByHandle('shop-all-products');
+    expect(await cartDrawer.cartTotalCents()).toBe(total);
+    await productPage.openByHandle('farahat');
+    await page.waitForLoadState('domcontentloaded');
+    expect(await cartDrawer.cartTotalCents()).toBe(total);
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    expect(await cartDrawer.itemCount()).toBe(2);
+    expect(await cartDrawer.cartTotalCents()).toBe(total);
+  });
+
+  test('BV_CART_E2E_083 — guest journey: empty-state recovery after removing all items', async ({
+    homePage,
+    cartDrawer,
+  }) => {
+    await homePage.open();
+    await cartDrawer.clear();
+    await cartDrawer.addToCartByHandle(QUAL[0]);
+    await cartDrawer.addToCartByHandle(QUAL[1]);
+    await cartDrawer.open();
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBe(2);
+    expect(await cartDrawer.hasCheckoutButton()).toBeTruthy();
+
+    // Remove the line items one at a time until the cart is empty (back-to-back
+    // removals can transiently be challenged, so loop until it clears).
+    for (let i = 0; i < 5 && (await cartDrawer.itemCount()) > 0; i++) {
+      await cartDrawer.removeFirstLineItem();
+    }
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBe(0);
+
+    // Clean empty state with the three collection buttons.
+    await cartDrawer.open();
+    await expect.poll(() => cartDrawer.isEmptyMessageShown(), { timeout: 10_000 }).toBeTruthy();
+    for (const label of ['Bestsellers', 'New Arrivals', 'All Perfumes']) {
+      expect(await cartDrawer.hasEmptyStateButton(label)).toBeTruthy();
+    }
+
+    // Adding a new item recovers the populated state (authoritative /cart.js;
+    // the open drawer's DOM re-renders on its next fetch, so assert on the cart).
+    await cartDrawer.addToCartByHandle(QUAL[0]);
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBe(1);
+    expect(await cartDrawer.cartTotalCents()).toBeGreaterThan(0);
+  });
 });

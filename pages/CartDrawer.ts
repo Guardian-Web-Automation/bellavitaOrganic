@@ -473,14 +473,21 @@ export class CartDrawer extends BasePage {
     // change.js can transiently return a Cloudflare HTML challenge, which would
     // silently drop the removal; retry with a JSON check, and recover clearance
     // once if needed.
+    // Target the line by its KEY, not its 1-based index: when an offer discount
+    // is withdrawn (e.g. dropping below a "buy 2" threshold) the remaining line's
+    // key changes and a line-index removal silently no-ops. Re-read the key each
+    // attempt and remove by id.
     const doChange = () =>
       this.page.evaluate(async () => {
-        for (let attempt = 0; attempt < 4; attempt++) {
+        for (let attempt = 0; attempt < 5; attempt++) {
           try {
+            const cart = await (await fetch('/cart.js', { headers: { Accept: 'application/json' } })).json();
+            if (!cart.items || cart.items.length === 0) return 0;
+            const key = cart.items[0].key;
             const res = await fetch('/cart/change.js', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-              body: JSON.stringify({ line: 1, quantity: 0 }),
+              body: JSON.stringify({ id: key, quantity: 0 }),
             });
             const text = await res.text();
             if (text.trim().startsWith('{')) return JSON.parse(text).item_count;
