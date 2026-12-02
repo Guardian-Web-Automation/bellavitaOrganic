@@ -79,21 +79,15 @@ export class CartDrawer extends BasePage {
     return (await this.closeControl.count()) > 0;
   }
 
-  /** Close the drawer via its X control. */
+  /**
+   * Close the drawer by collapsing its native <details> — the same observable
+   * outcome as tapping the header X. We intentionally do NOT click a
+   * `[class*="close"]` control here: on some pages (e.g. Shop All) the mini-cart
+   * line item carries a "close/remove" control that matches that selector, and
+   * clicking it would REMOVE the item and empty the cart. Collapsing the
+   * <details> closes the drawer without ever touching the line items.
+   */
   async close(): Promise<void> {
-    // The X is an <svg> icon (not itself clickable); dispatch the click on its
-    // nearest clickable ancestor (button/summary/a). Fall back to collapsing the
-    // <details> so the drawer reliably closes even if the control shape changes.
-    await this.closeControl
-      .evaluate((el) => {
-        const target = (el.closest('button, a, summary, [role="button"]') ?? el) as HTMLElement;
-        if (typeof target.click === 'function') target.click();
-      })
-      .catch(() => {});
-
-    // Guarantee the native <details> is collapsed — the themed X animates the
-    // drawer but does not always flip the `open` attribute that open/closed
-    // state is read from.
     await this.page
       .locator('cart-drawer details.cart-drawer-container')
       .first()

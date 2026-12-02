@@ -84,13 +84,13 @@ export class CollectionPage extends BasePage {
 
   /** Open the PLP Filter panel. */
   async openFilterPanel(): Promise<void> {
-    await this.filterButton.click({ force: true });
+    await this.filterButton.click({ force: true, timeout: 10_000 }).catch(() => {});
     await this.filterPanel.waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {});
   }
 
   /** Open the PLP Sort panel. */
   async openSortPanel(): Promise<void> {
-    await this.sortButton.click({ force: true });
+    await this.sortButton.click({ force: true, timeout: 10_000 }).catch(() => {});
   }
 
   /** A left-rail section button by its label (e.g. "Price"). */
@@ -178,7 +178,35 @@ export class CollectionPage extends BasePage {
     await card.scrollIntoViewIfNeeded().catch(() => {});
     await card.hover().catch(() => {});
     const add = card.locator('add-to-cart, button[name="add"]').filter({ visible: true }).first();
-    await add.click({ force: true });
+    // DOM-click the inner clickable: force/coordinate clicks on the <add-to-cart>
+    // custom element are unreliable, and after a prior add the (collapsed) cart
+    // drawer's backdrop can intercept a coordinate click. Dispatching the inner
+    // button's DOM click adds reliably, including on a second add.
+    await add.evaluate((el) => {
+      const inner = (el.querySelector('.button, button, a') as HTMLElement) || (el as HTMLElement);
+      inner.scrollIntoView({ block: 'center' });
+      inner.click();
+    });
+  }
+
+  /** Whether the nth card exposes a visible add-to-cart control. */
+  async cardHasAddControl(index: number = 0): Promise<boolean> {
+    return (
+      (await this.productCards
+        .nth(index)
+        .locator('add-to-cart, button[name="add"]')
+        .filter({ visible: true })
+        .count()) > 0
+    );
+  }
+
+  /** Index of the first card (within `max`) that has an add-to-cart control, or -1. */
+  async firstAddableCardIndex(max = 8): Promise<number> {
+    const count = Math.min(await this.productCardCount(), max);
+    for (let i = 0; i < count; i++) {
+      if (await this.cardHasAddControl(i)) return i;
+    }
+    return -1;
   }
 
   async productCardTitle(index: number = 0): Promise<string> {
@@ -188,5 +216,194 @@ export class CollectionPage extends BasePage {
       .first()
       .textContent();
     return text?.trim() ?? '';
+  }
+
+  // ---------------------------------------------------------------------------
+  // Shop All Products card anatomy (custom PLP card: .plp-savings / .plp-bellacash
+  // / PREMIUM + BESTSELLER ribbons / .card__badge--onsale / rating).
+  // ---------------------------------------------------------------------------
+  private static toCents(txt: string): number {
+    const n = (txt.replace(/,/g, '').match(/\d+(?:\.\d+)?/) ?? ['0'])[0];
+    return Math.round(parseFloat(n) * 100);
+  }
+
+  /** "(Saving ₹230.00)" on the nth card, in cents. */
+  async cardSavingCents(index = 0): Promise<number> {
+    const txt = await this.productCards.nth(index).locator('.plp-savings').first().innerText().catch(() => '');
+    return CollectionPage.toCents(txt);
+  }
+
+  /** "Earn ₹56.90 Bellacash!" on the nth card, in cents. */
+  async cardBellacashCents(index = 0): Promise<number> {
+    const txt = await this.productCards.nth(index).locator('.plp-bellacash').first().innerText().catch(() => '');
+    return CollectionPage.toCents(txt);
+  }
+
+  /** Distinct price values (cents) in the nth card's price block, ascending. */
+  async cardPriceMoniesCents(index = 0): Promise<number[]> {
+    const texts = await this.productCards.nth(index).locator('.price .money').allInnerTexts().catch(() => [] as string[]);
+    const cents = texts.map((t) => CollectionPage.toCents(t)).filter((n) => n > 0);
+    return [...new Set(cents)].sort((a, b) => a - b);
+  }
+
+  /** Whether the nth card carries a PREMIUM badge. */
+  async cardHasPremium(index = 0): Promise<boolean> {
+    const txt = await this.productCards.nth(index).innerText().catch(() => '');
+    return /premium/i.test(txt);
+  }
+
+  /** The nth card's star rating (e.g. 4.7), or -1 if absent. */
+  async cardRating(index = 0): Promise<number> {
+    const txt = await this.productCards
+      .nth(index)
+      .locator('[class*="rating" i], [class*="review" i]')
+      .first()
+      .innerText()
+      .catch(() => '');
+    const m = txt.match(/\d+(?:\.\d+)?/);
+    return m ? parseFloat(m[0]) : -1;
+  }
+
+  /** Discount-badge text (e.g. "29% OFF") on the nth card. */
+  async cardOnsaleBadgeText(index = 0): Promise<string> {
+    return (
+      await this.productCards.nth(index).locator('.card__badge--onsale, [class*="onsale" i]').first().innerText().catch(() => '')
+    ).trim();
+  }
+
+  /** Follow the nth card's product TITLE link (vs its image). */
+  async clickProductTitleCard(index = 0): Promise<void> {
+    const href = await this.productCards
+      .nth(index)
+      .locator('.card-information__text a, a.card-information__text, .card__heading a, a[href*="/products/"]')
+      .first()
+      .getAttribute('href');
+    if (!href) throw new Error('Product card title has no /products/ link');
+    await this.goto(href);
+  }
+
+  // Breadcrumb + promo banner ------------------------------------------------
+  /** Click the breadcrumb "Home" link. */
+  async clickBreadcrumbHome(): Promise<void> {
+    await this.page.getByRole('link', { name: /^home$/i }).filter({ visible: true }).first().click();
+  }
+
+  private readonly promoBanner = this.page
+    .locator('main a[href*="/collections/"]')
+    .filter({ hasText: /buy any|birthday|sale|₹799|₹1399|shop now/i })
+    .first();
+
+  async hasPromoBanner(): Promise<boolean> {
+    return (await this.promoBanner.count()) > 0;
+  }
+
+  async promoBannerHref(): Promise<string> {
+    return (await this.promoBanner.getAttribute('href')) ?? '';
+  }
+
+  async clickPromoBanner(): Promise<void> {
+    await this.promoBanner.evaluate((a) => (a as HTMLAnchorElement).click());
+  }
+
+  // Sort --------------------------------------------------------------------
+  /** Open the Sort panel and return its visible option labels. */
+  async sortPanelOptions(): Promise<string[]> {
+    await this.openSortPanel();
+    await this.page.waitForTimeout(600);
+    const opts = await this.page
+      .locator('.plp-sort-content a, .plp-sort-content button, .plp-sort-content li, [class*="sort-option" i]')
+      .filter({ visible: true })
+      .allInnerTexts()
+      .catch(() => [] as string[]);
+    return [...new Set(opts.map((t) => t.trim()).filter(Boolean))];
+  }
+
+  /** Navigate to the collection sorted by the given Shopify sort key. */
+  async openSortedByUrl(handle: string, sortKey: string): Promise<void> {
+    await this.goto(`/collections/${handle}?sort_by=${sortKey}`);
+  }
+
+  /** Minimum price (cents) of the first `n` cards, in display order. */
+  async firstCardMinPricesCents(n: number): Promise<number[]> {
+    const out: number[] = [];
+    const count = Math.min(await this.productCardCount(), n);
+    for (let i = 0; i < count; i++) {
+      const prices = await this.cardPriceMoniesCents(i);
+      if (prices.length) out.push(prices[0]);
+    }
+    return out;
+  }
+
+  // Filter (custom PLP panel: .plp-filter-content > .plp-filter-category
+  // sections, .plp-filter-values checkbox options, "Apply Filters" / "Reset
+  // Filters" controls; applying updates the URL with filter.* params). ---------
+  private readonly filterContent = this.page.locator('.plp-filter-content');
+
+  /** Open a filter section (e.g. "Perfume Notes") within the open panel. */
+  async openFilterCategory(name: string): Promise<void> {
+    await this.filterContent
+      .locator('.plp-filter-category')
+      .filter({ hasText: new RegExp(name, 'i') })
+      .first()
+      .click({ force: true, timeout: 8_000 })
+      .catch(() => {});
+    await this.page.waitForTimeout(500);
+  }
+
+  /** Tick the first option in the named filter section. Returns its label. */
+  async tickFirstFilterOption(section: string): Promise<string> {
+    await this.openFilterCategory(section);
+    const option = this.filterContent.locator('.plp-filter-values label').filter({ visible: true }).first();
+    const label = (await option.innerText().catch(() => '')).trim();
+    await option.click({ force: true, timeout: 8_000 }).catch(() => {});
+    await this.page.waitForTimeout(400);
+    return label;
+  }
+
+  /** Tick the nth option in the named filter section. */
+  async tickFilterOptionAt(section: string, index: number): Promise<void> {
+    await this.openFilterCategory(section);
+    await this.filterContent
+      .locator('.plp-filter-values label')
+      .filter({ visible: true })
+      .nth(index)
+      .click({ force: true, timeout: 8_000 })
+      .catch(() => {});
+    await this.page.waitForTimeout(300);
+  }
+
+  /** Click "Apply Filters" and wait for the grid to refresh. */
+  async applyFilter(): Promise<void> {
+    await this.filterContent
+      .locator('button, a')
+      .filter({ hasText: /apply filters/i })
+      .filter({ visible: true })
+      .first()
+      .click({ force: true, timeout: 8_000 })
+      .catch(() => {});
+    await this.page.waitForTimeout(1_800);
+  }
+
+  /** Open the filter panel and click "Reset Filters". */
+  async resetFilters(): Promise<void> {
+    await this.openFilterPanel();
+    await this.page
+      .locator('button, a')
+      .filter({ hasText: /reset filters/i })
+      .filter({ visible: true })
+      .first()
+      .click({ force: true, timeout: 8_000 })
+      .catch(() => {});
+    await this.page.waitForTimeout(1_500);
+  }
+
+  /** Whether the current URL carries at least one applied filter parameter. */
+  hasFilterParam(): boolean {
+    return /[?&]filter\./.test(this.page.url());
+  }
+
+  /** Number of applied filter parameters in the current URL. */
+  filterParamCount(): number {
+    return (this.page.url().match(/[?&]filter\./g) ?? []).length;
   }
 }
