@@ -125,6 +125,95 @@ export class HeaderComponent extends BasePage {
     return (await this.searchInput.inputValue().catch(() => '')) ?? '';
   }
 
+  // --- Desktop Wizzy search popup (`.custom-search-panel.csr-swap-host`) ------
+  private readonly suggestionPanel = this.page.locator('.custom-search-panel').first();
+
+  /** Whether the Wizzy suggestion panel is rendered and visible. */
+  async isSuggestionPanelOpen(): Promise<boolean> {
+    return this.suggestionPanel
+      .waitFor({ state: 'visible', timeout: 8_000 })
+      .then(() => true)
+      .catch(() => false);
+  }
+
+  async hasTrendingSection(): Promise<boolean> {
+    return (await this.page.locator('.custom-search-trending').filter({ visible: true }).count()) > 0;
+  }
+
+  async hasTopProductsSection(): Promise<boolean> {
+    return (await this.page.locator('.custom-search-top-products').filter({ visible: true }).count()) > 0;
+  }
+
+  /** Whether the suggestion panel contains a visible chip/link with this text. */
+  async panelHasText(text: string | RegExp): Promise<boolean> {
+    return (
+      (await this.suggestionPanel.getByText(text).filter({ visible: true }).count()) > 0
+    );
+  }
+
+  /** Click a chip/link in the suggestion panel by its text (navigates). */
+  async clickPanelChip(text: string | RegExp): Promise<void> {
+    await this.suggestionPanel
+      .locator('a, button, [class*="chip" i], [class*="pill" i], [class*="tag" i]')
+      .filter({ hasText: text })
+      .filter({ visible: true })
+      .first()
+      .click({ force: true });
+  }
+
+  /** Every product handle linked anywhere in the open suggestion panel. */
+  async panelProductHandles(): Promise<string[]> {
+    const hrefs = await this.suggestionPanel
+      .locator('a[href*="/products/"]')
+      .evaluateAll((els) =>
+        els.map((a) => ((a as HTMLAnchorElement).getAttribute('href') || '').split('/products/')[1]?.split('?')[0] || ''),
+      )
+      .catch(() => [] as string[]);
+    return [...new Set(hrefs.filter((h) => h.length > 0))];
+  }
+
+  /** Product handles shown in the popup's Top Products / Best Sellers row. */
+  async topProductHandles(): Promise<string[]> {
+    const hrefs = await this.page
+      .locator('.custom-search-top-products a[href*="/products/"]')
+      .evaluateAll((els) =>
+        els.map((a) => ((a as HTMLAnchorElement).getAttribute('href') || '').split('/products/')[1]?.split('?')[0] || ''),
+      )
+      .catch(() => [] as string[]);
+    return [...new Set(hrefs.filter((h) => h.length > 0))];
+  }
+
+  /** Add the first Top Products card in the popup to the cart. */
+  async addFirstTopProduct(): Promise<void> {
+    const card = this.page.locator('.custom-search-top-products .top-products-card').first();
+    const btn = card.locator('button, [class*="atc" i], [class*="cart" i]').filter({ visible: true }).first();
+    const target = (await btn.count()) > 0 ? btn : card;
+    await target.evaluate((el) => {
+      const inner = (el.querySelector('button, .button, a') as HTMLElement) || (el as HTMLElement);
+      inner.click();
+    }).catch(() => {});
+  }
+
+  /** The search input's maxlength attribute as a number (0 if unset). */
+  async searchMaxLength(): Promise<number> {
+    const m = await this.searchInput.getAttribute('maxlength').catch(() => null);
+    return m ? parseInt(m, 10) : 0;
+  }
+
+  /** Type into the search box respecting browser maxlength (per-keystroke). */
+  async typeSequential(term: string): Promise<void> {
+    await this.searchInput.click();
+    await this.searchInput.fill('');
+    await this.searchInput.pressSequentially(term, { delay: 5 });
+  }
+
+  /** Clear the search input. */
+  async clearSearch(): Promise<void> {
+    await this.searchInput.click();
+    await this.searchInput.fill('');
+    await this.page.waitForTimeout(800);
+  }
+
   async openCart(): Promise<void> {
     await this.cartToggle.click();
   }
