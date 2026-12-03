@@ -395,4 +395,267 @@ test.describe('11 Product Detail Page — Mobile', () => {
     expect(page.url()).not.toMatch(/\/products\//);
     await expect.poll(() => collectionPage.productCardCount(), { timeout: 15_000 }).toBeGreaterThan(0);
   });
+
+  // ---------------------------------------------------------------------------
+  // Batch C — colour variant selector (lipstick), pack variant selector,
+  // sticky bar. Variant products on the live catalogue:
+  //   LIP  = a colour-variant lipstick (shades)
+  //   PACK = a pack-variant product (Pack of N tiles). The sheet's exact
+  //          Pack-of-1/2/3 product is no longer merchandised, so the pack
+  //          MECHANIC is exercised on a live multi-pack product instead.
+  // ---------------------------------------------------------------------------
+  const LIP = 'twin-flame-lipstick-lip-liner-duo';
+  const PACK = 'bright-wonder-skin-brightening-soap-pack-of-3';
+
+  test('BV_PDP_POS_129 — tapping a colour swatch changes the selected shade', async ({ productPage }) => {
+    await productPage.openByHandle(LIP);
+    await expect.poll(() => productPage.colourSwatchCount(), { timeout: 15_000 }).toBeGreaterThan(2);
+    const before = await productPage.shadeValue();
+
+    await productPage.selectColourSwatch(2);
+    await expect.poll(() => productPage.shadeValue(), { timeout: 8_000 }).not.toBe(before);
+  });
+
+  test('BV_PDP_POS_131 — selecting a shade from the dropdown updates the selection', async ({ productPage }) => {
+    await productPage.openByHandle(LIP);
+    await expect.poll(() => productPage.colourSwatchCount(), { timeout: 15_000 }).toBeGreaterThan(0);
+
+    await productPage.selectShadeByText(/rosy fate/i);
+    expect((await productPage.shadeValue()).toLowerCase()).toContain('rosy');
+  });
+
+  test('BV_PDP_EDG_133 — shade price stays consistent across shades', async ({ productPage, page }) => {
+    await productPage.openByHandle(LIP);
+    await expect.poll(() => productPage.colourSwatchCount(), { timeout: 15_000 }).toBeGreaterThan(1);
+    const price0 = await productPage.priceCents();
+    expect(price0).toBeGreaterThan(0);
+
+    await productPage.selectColourSwatch(1);
+    await page.waitForTimeout(800);
+    // Every shade of this lipstick is the same price, so the value is unchanged.
+    expect(await productPage.priceCents()).toBe(price0);
+  });
+
+  test('BV_PDP_POS_134 — selecting a shade carries it into the cart', async ({ homePage, productPage, cartDrawer }) => {
+    await homePage.open();
+    await cartDrawer.clear();
+    await productPage.openByHandle(LIP);
+    await expect.poll(() => productPage.colourSwatchCount(), { timeout: 15_000 }).toBeGreaterThan(0);
+
+    await productPage.selectShadeByText(/rosy fate/i);
+    const shade = await productPage.shadeValue();
+    await productPage.addToCart();
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
+    // The cart line names the selected shade.
+    expect((await cartDrawer.firstLineItemVariant()).toLowerCase()).toContain(shade.split(/[\s-]/)[0].toLowerCase());
+  });
+
+  test('BV_PDP_EDG_135 — two different shades create two cart lines', async ({ homePage, productPage, cartDrawer }) => {
+    await homePage.open();
+    await cartDrawer.clear();
+    await productPage.openByHandle(LIP);
+    await expect.poll(() => productPage.colourSwatchCount(), { timeout: 15_000 }).toBeGreaterThan(1);
+
+    // Two distinct shades via the dropdown (the swatch row renders duplicates
+    // for mobile/desktop, so index-based swatch picks are not reliably distinct).
+    await productPage.selectShadeByText(/petal pact/i);
+    await productPage.addToCart();
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
+    await cartDrawer.close().catch(() => {});
+
+    await productPage.openByHandle(LIP);
+    await productPage.selectShadeByText(/rosy fate/i);
+    await productPage.addToCart();
+    await expect.poll(() => cartDrawer.lineItemCount(), { timeout: 15_000 }).toBe(2);
+  });
+
+  test('BV_PDP_POS_138 — every pack tile shows an MRP above its price', async ({ productPage }) => {
+    await productPage.openByHandle(PACK);
+    await expect.poll(() => productPage.packTileCount(), { timeout: 15_000 }).toBeGreaterThan(1);
+    const count = await productPage.packTileCount();
+    let checked = 0;
+    for (let i = 0; i < count; i++) {
+      const monies = await productPage.packTileMoniesCents(i);
+      if (monies.length >= 2) {
+        expect(monies[monies.length - 1], `tile ${i}: MRP > price`).toBeGreaterThan(monies[0]);
+        checked++;
+      }
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+
+  test('BV_PDP_POS_139 — selecting a pack tile moves the selection', async ({ productPage }) => {
+    await productPage.openByHandle(PACK);
+    await expect.poll(() => productPage.packTileCount(), { timeout: 15_000 }).toBeGreaterThan(1);
+    const before = await productPage.activePackTileIndex();
+
+    const target = before === 0 ? 1 : 0;
+    await productPage.selectPackTile(target);
+    await expect.poll(() => productPage.activePackTileIndex(), { timeout: 8_000 }).toBe(target);
+  });
+
+  test('BV_PDP_POS_140 — selecting a pack updates the price block', async ({ productPage, page }) => {
+    await productPage.openByHandle(PACK);
+    await expect.poll(() => productPage.packTileCount(), { timeout: 15_000 }).toBeGreaterThan(1);
+    await productPage.selectPackTile(0);
+    await page.waitForTimeout(800);
+    const price0 = await productPage.priceCents();
+
+    await productPage.selectPackTile(1);
+    await page.waitForTimeout(800);
+    const price1 = await productPage.priceCents();
+    // Different packs have different prices, so the price block changes.
+    expect(price1).not.toBe(price0);
+  });
+
+  test('BV_PDP_BND_144 — larger packs have a lower-or-equal per-unit price', async ({ productPage }) => {
+    await productPage.openByHandle(PACK);
+    await expect.poll(() => productPage.packTileCount(), { timeout: 15_000 }).toBeGreaterThan(1);
+    const count = await productPage.packTileCount();
+    const perUnit: Array<{ units: number; unit: number }> = [];
+    for (let i = 0; i < count; i++) {
+      const txt = await productPage.packTileText(i);
+      // Only pure "Pack of N" tiles — bundle tiles (e.g. "Pack of 3 + Face Wash")
+      // add an extra item, so their per-unit price is not comparable.
+      if (/\+/.test(txt)) continue;
+      const units = parseInt((txt.match(/pack of (\d+)/i) ?? ['', '0'])[1], 10);
+      const monies = await productPage.packTileMoniesCents(i);
+      if (units > 0 && monies.length) perUnit.push({ units, unit: monies[0] / units });
+    }
+    test.skip(perUnit.length < 2, 'not enough pure pack tiles to compare per-unit price');
+    perUnit.sort((a, b) => a.units - b.units);
+    for (let i = 1; i < perUnit.length; i++) {
+      expect(perUnit[i].unit, `per-unit should not rise with pack size: ${JSON.stringify(perUnit)}`).toBeLessThanOrEqual(perUnit[i - 1].unit + 1);
+    }
+  });
+
+  test('BV_PDP_EDG_146 — adding a pack carries the pack name into the cart', async ({ homePage, productPage, cartDrawer }) => {
+    await homePage.open();
+    await cartDrawer.clear();
+    await productPage.openByHandle(PACK);
+    await expect.poll(() => productPage.packTileCount(), { timeout: 15_000 }).toBeGreaterThan(0);
+    await productPage.selectPackTile(0);
+    await productPage.addToCart();
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
+    expect((await cartDrawer.firstLineItemVariant()).toLowerCase()).toContain('pack');
+  });
+
+  test('BV_PDP_POS_122 — Add To Cart adds the product and updates the badge', async ({ homePage, productPage, cartDrawer, headerComponent }) => {
+    await homePage.open();
+    await cartDrawer.clear();
+    await productPage.openByHandle(PRIMARY);
+    expect(await headerComponent.cartBadgeCount()).toBe(0);
+
+    await productPage.addToCart();
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => headerComponent.cartBadgeCount(), { timeout: 10_000 }).toBe(1);
+  });
+
+  test('BV_PDP_EDG_047 — the popup final price is consistent with the selected quantity', async ({ productPage }) => {
+    await productPage.openByHandle(PRIMARY);
+    test.skip(!(await productPage.hasPrepaidBar()), 'no prepaid bar');
+    await productPage.openPriceBreakup();
+    const final1 = await productPage.breakupFinalCents();
+    await productPage.closePriceBreakup();
+
+    await productPage.increaseQuantity(); // qty 2
+    await productPage.openPriceBreakup();
+    const final2 = await productPage.breakupFinalCents();
+    test.skip(final1 <= 0 || final2 <= 0, 'popup final price not read');
+    // Either the popup scales to quantity (2x) or shows a consistent unit price.
+    const scaled = Math.abs(final2 - final1 * 2) <= 100;
+    const unit = Math.abs(final2 - final1) <= 100;
+    expect(scaled || unit, `final@1 ${final1}, final@2 ${final2}`).toBeTruthy();
+  });
+
+  test('BV_PDP_EDG_048 — the popup reflects the selected pack', async ({ productPage }) => {
+    await productPage.openByHandle(PACK);
+    await expect.poll(() => productPage.packTileCount(), { timeout: 15_000 }).toBeGreaterThan(1);
+    test.skip(!(await productPage.hasPrepaidBar()), 'no prepaid bar on the pack product');
+
+    await productPage.selectPackTile(0);
+    await productPage.openPriceBreakup();
+    const final0 = await productPage.breakupFinalCents();
+    await productPage.closePriceBreakup();
+
+    await productPage.selectPackTile(1);
+    await productPage.openPriceBreakup();
+    const final1 = await productPage.breakupFinalCents();
+    test.skip(final0 <= 0 || final1 <= 0, 'popup final not read for both packs');
+    expect(final1).not.toBe(final0);
+  });
+
+  test('BV_PDP_EDG_052 — the Bella Cash recalculates per pack', async ({ productPage }) => {
+    await productPage.openByHandle(PACK);
+    await expect.poll(() => productPage.packTileCount(), { timeout: 15_000 }).toBeGreaterThan(1);
+    test.skip(!(await productPage.hasPrepaidBar()), 'no prepaid bar on the pack product');
+
+    await productPage.selectPackTile(0);
+    await productPage.openPriceBreakup();
+    const bella0 = await productPage.breakupBellaCashCents();
+    await productPage.closePriceBreakup();
+
+    await productPage.selectPackTile(1);
+    await productPage.openPriceBreakup();
+    const bella1 = await productPage.breakupBellaCashCents();
+    test.skip(bella0 <= 0 || bella1 <= 0, 'Bella Cash not shown for both packs');
+    expect(bella1).not.toBe(bella0);
+  });
+
+  test('BV_PDP_EDG_027 — price-block discount matches the pack tile discount', async ({ productPage, page }) => {
+    await productPage.openByHandle(PACK);
+    await expect.poll(() => productPage.packTileCount(), { timeout: 15_000 }).toBeGreaterThan(1);
+    await productPage.selectPackTile(0);
+    await page.waitForTimeout(800);
+
+    const tileTxt = await productPage.packTileText(0);
+    const tilePct = parseInt((tileTxt.match(/(\d{1,2})\s*%/) ?? ['', ''])[1] || '-1', 10);
+    const blockPct = await productPage.priceBlockDiscountPercent();
+    test.skip(tilePct < 0 || blockPct < 0, 'discount % not shown on both the tile and the price block');
+    expect(Math.abs(tilePct - blockPct), `tile ${tilePct}% vs block ${blockPct}%`).toBeLessThanOrEqual(1);
+  });
+
+  test('BV_PDP_EDG_054 — the selected pack survives a visit away and back', async ({ productPage, page }) => {
+    await productPage.openByHandle(PACK);
+    await expect.poll(() => productPage.packTileCount(), { timeout: 15_000 }).toBeGreaterThan(1);
+
+    await productPage.selectPackTile(1);
+    await page.waitForTimeout(800);
+    const selected = await productPage.activePackTileIndex();
+    // The pack must be URL-persisted (?variant=) for back-navigation to restore it.
+    test.skip(!/[?&]variant=/.test(page.url()), 'pack selection is not URL-persisted; back preservation N/A');
+
+    // Visit another page, then return via the browser back control.
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await page.goBack({ waitUntil: 'domcontentloaded' }).catch(() => {});
+    await expect(page).toHaveURL(new RegExp(PACK));
+    await expect.poll(() => productPage.activePackTileIndex(), { timeout: 10_000 }).toBe(selected);
+  });
+
+  test('BV_PDP_EDG_121 — the sticky-bar price/MRP matches the price block', async ({ productPage, page }) => {
+    await productPage.openByHandle(PRIMARY);
+    const prices = await productPage.priceBlockMoniesCents();
+    const sticky = page.locator('[class*="sticky" i]').filter({ hasText: /₹/ }).first();
+    test.skip(!(await sticky.count()) || prices.length < 2, 'no sticky price bar / price not on sale');
+    const txt = await sticky.innerText().catch(() => '');
+    const stickyCents = [...new Set((txt.match(/₹\s*([\d,]+(?:\.\d+)?)/g) ?? []).map((s) => Math.round(parseFloat(s.replace(/[^\d.]/g, '')) * 100)).filter((n) => n > 0))].sort((a, b) => a - b);
+    test.skip(stickyCents.length < 1, 'sticky bar shows no price');
+    // The sticky bar's selling price matches the price block's.
+    expect(stickyCents).toContain(prices[0]);
+  });
+
+  test('BV_PDP_EDG_123 — the sticky bar updates when the pack changes', async ({ productPage, page }) => {
+    await productPage.openByHandle(PACK);
+    await expect.poll(() => productPage.packTileCount(), { timeout: 15_000 }).toBeGreaterThan(1);
+    const sticky = page.locator('[class*="sticky" i]').filter({ hasText: /₹/ }).first();
+    test.skip(!(await sticky.count()), 'no sticky price bar on the pack product');
+
+    await productPage.selectPackTile(0);
+    await page.waitForTimeout(800);
+    const t0 = await sticky.innerText().catch(() => '');
+    await productPage.selectPackTile(1);
+    await page.waitForTimeout(800);
+    const t1 = await sticky.innerText().catch(() => '');
+    expect(t1).not.toBe(t0);
+  });
 });

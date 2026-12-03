@@ -263,6 +263,12 @@ export class CartDrawer extends BasePage {
     return (item?.product_title ?? item?.title ?? '').trim();
   }
 
+  /** Variant title (e.g. a shade or "Pack of 3") of the first cart line item. */
+  async firstLineItemVariant(): Promise<string> {
+    const item = (await this.cart()).items?.[0] as unknown as { variant_title?: string } | undefined;
+    return (item?.variant_title ?? '').trim();
+  }
+
   /**
    * Add a product to the cart by handle via Shopify's AJAX API (uses the first
    * variant). Deterministic setup for cart tests that need a known starting

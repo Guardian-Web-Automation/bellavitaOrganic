@@ -347,6 +347,75 @@ export class ProductPage extends BasePage {
       .catch(() => {});
   }
 
+  // --- Colour variant selector ----------------------------------------------
+  private readonly colourSwatches = this.page.locator('.color__swatch');
+  private readonly shadeSelect = this.page.locator('select.new-select, .product-form__input select').first();
+
+  async colourSwatchCount(): Promise<number> {
+    return this.colourSwatches.count();
+  }
+
+  /** The currently-selected shade LABEL (the selected option's text). */
+  async shadeValue(): Promise<string> {
+    return this.shadeSelect
+      .evaluate((s) => {
+        const sel = s as HTMLSelectElement;
+        return (sel.selectedOptions?.[0]?.text ?? sel.value ?? '').trim();
+      })
+      .catch(() => '');
+  }
+
+  async selectColourSwatch(index: number): Promise<void> {
+    await this.colourSwatches.nth(index).scrollIntoViewIfNeeded().catch(() => {});
+    await this.colourSwatches.nth(index).click({ force: true }).catch(() => {});
+    await this.page.waitForTimeout(800);
+  }
+
+  /** Select a shade by matching its dropdown option text; selects by value. */
+  async selectShadeByText(name: RegExp | string): Promise<void> {
+    const re = typeof name === 'string' ? new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') : name;
+    const opts = await this.shadeSelect
+      .locator('option')
+      .evaluateAll((os) => os.map((o) => ({ value: (o as HTMLOptionElement).value, text: o.textContent?.trim() ?? '' })))
+      .catch(() => [] as Array<{ value: string; text: string }>);
+    const match = opts.find((o) => re.test(o.text));
+    if (match) {
+      await this.shadeSelect.selectOption(match.value).catch(() => {});
+      await this.shadeSelect.dispatchEvent('change').catch(() => {});
+    }
+    await this.page.waitForTimeout(800);
+  }
+
+  // --- Pack variant selector (.new-variant-design tiles) --------------------
+  private readonly packTiles = this.page.locator('.new-variant-design, label.new-variant-design');
+  private readonly packInputs = this.page.locator('input.new-variant-input');
+
+  async packTileCount(): Promise<number> {
+    return this.packTiles.count();
+  }
+
+  async packTileText(index: number): Promise<string> {
+    return (await this.packTiles.nth(index).innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+  }
+
+  /** Distinct money values (cents) printed on the nth pack tile, ascending. */
+  async packTileMoniesCents(index: number): Promise<number[]> {
+    const txt = await this.packTileText(index);
+    const cents = (txt.match(/₹\s*([\d,]+(?:\.\d+)?)/g) ?? []).map((s) => ProductPage.toCents(s));
+    return [...new Set(cents.filter((n) => n > 0))].sort((a, b) => a - b);
+  }
+
+  async selectPackTile(index: number): Promise<void> {
+    await this.packTiles.nth(index).scrollIntoViewIfNeeded().catch(() => {});
+    await this.packTiles.nth(index).click({ force: true }).catch(() => {});
+    await this.page.waitForTimeout(800);
+  }
+
+  /** Index of the currently-selected pack tile (checked radio). */
+  async activePackTileIndex(): Promise<number> {
+    return this.packInputs.evaluateAll((ins) => ins.findIndex((i) => (i as HTMLInputElement).checked)).catch(() => -1);
+  }
+
   // --- Promotional banner ---------------------------------------------------
   private readonly promoBanner = this.main
     .locator('a[href*="/collections/"]')
