@@ -25,6 +25,9 @@ export default defineConfig({
     ['list'],
     // JSON summary consumed by the Slack notifier in CI.
     ['json', { outputFile: 'test-results/results.json' }],
+    // JUnit XML consumed by the Google Sheet reporter in CI
+    // (.github/scripts/report-to-sheet.mjs).
+    ['junit', { outputFile: 'test-results/junit.xml' }],
   ],
   globalSetup: require.resolve('./global-setup'),
   use: {

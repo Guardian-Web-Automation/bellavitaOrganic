@@ -59,6 +59,19 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+      - name: Update Google Sheet report
+        # Posts one summary row to the shared Daily Automation Report sheet via the
+        # Apps Script webhook (same sheet the Selenium repo reports to). Skips with a
+        # warning if the SHEET_* secrets are unset, so it never blocks the run.
+        if: ${{ always() }}
+        continue-on-error: true
+        env:
+          SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
+          SHEET_TOKEN: ${{ secrets.SHEET_TOKEN }}
+          PROJECT_NAME: BellaVita Organic
+          RESULTS_FILE: test-results/junit.xml
+        run: node .github/scripts/report-to-sheet.mjs
+
       - name: Notify Slack
         if: ${{ always() }}
         env:
