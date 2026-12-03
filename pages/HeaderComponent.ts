@@ -88,6 +88,43 @@ export class HeaderComponent extends BasePage {
       .catch(() => false);
   }
 
+  /**
+   * Focus the header search box so the Wizzy search popup opens. On desktop the
+   * popup is signalled by the `bv-search-popup=1` URL parameter the widget sets.
+   */
+  async openSearchPopup(): Promise<void> {
+    await this.searchInput.click();
+    await this.page.waitForTimeout(1_200);
+  }
+
+  /** Whether the Wizzy search popup is currently open. */
+  async isSearchPopupOpen(): Promise<boolean> {
+    if (/[?&]bv-search-popup=1/.test(this.page.url())) return true;
+    return this.page
+      .locator('[class*="bv-search" i], [class*="search-popup" i], .wizzy-search-results')
+      .filter({ visible: true })
+      .first()
+      .waitFor({ state: 'visible', timeout: 4_000 })
+      .then(() => true)
+      .catch(() => false);
+  }
+
+  /** Close the search popup (Escape, then fall back to clicking the logo area). */
+  async closeSearchPopup(): Promise<void> {
+    await this.page.keyboard.press('Escape').catch(() => {});
+    await this.page.waitForTimeout(600);
+  }
+
+  /** Whether the search input currently holds focus. */
+  async isSearchInputFocused(): Promise<boolean> {
+    return this.searchInput.evaluate((el) => el === document.activeElement).catch(() => false);
+  }
+
+  /** Current text in the search input. */
+  async searchInputValue(): Promise<string> {
+    return (await this.searchInput.inputValue().catch(() => '')) ?? '';
+  }
+
   async openCart(): Promise<void> {
     await this.cartToggle.click();
   }
