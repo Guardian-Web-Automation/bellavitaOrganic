@@ -532,6 +532,77 @@ export class ProductPage extends BasePage {
       .catch(() => {});
   }
 
+  // --- Shoppable video section (.shoppable-videos) --------------------------
+  private readonly videoSection = this.page.locator('.shoppable-videos').first();
+  private readonly videoTiles = this.page.locator('.shoppable-videos__tile');
+
+  async videoTileCount(): Promise<number> {
+    return this.videoTiles.count();
+  }
+
+  async scrollToVideos(): Promise<void> {
+    await this.videoSection.scrollIntoViewIfNeeded().catch(() => {});
+    await this.page.waitForTimeout(1_000);
+  }
+
+  async clickVideoTile(index: number): Promise<void> {
+    await this.videoTiles.nth(index).click({ force: true }).catch(() => {});
+    await this.page.waitForTimeout(1_500);
+  }
+
+  /** Whether the full-screen video player is open. */
+  async isVideoPlayerOpen(): Promise<boolean> {
+    return this.page
+      .locator('.shoppable-videos__modal, [class*="shoppable" i][class*="modal" i], [class*="video" i][class*="player" i][class*="open" i]')
+      .filter({ visible: true })
+      .first()
+      .waitFor({ state: 'visible', timeout: 6_000 })
+      .then(() => true)
+      .catch(() => false);
+  }
+
+  async closeVideoPlayer(): Promise<void> {
+    await this.page
+      .locator('.shoppable-videos__modal [class*="close" i], [class*="shoppable" i] button[aria-label*="close" i], [class*="video" i] button[class*="close" i]')
+      .filter({ visible: true })
+      .first()
+      .click({ force: true })
+      .catch(() => {});
+    await this.page.keyboard.press('Escape').catch(() => {});
+  }
+
+  /** Whether the open video player shows a shoppable product card with an add control. */
+  async videoPlayerHasProductCard(): Promise<boolean> {
+    return (
+      (await this.page
+        .locator('.shoppable-videos__modal, [class*="shoppable" i][class*="modal" i]')
+        .locator('a[href*="/products/"], add-to-cart, button[name="add"]')
+        .filter({ visible: true })
+        .count()) > 0
+    );
+  }
+
+  // --- Write a review form (Judge.me) ---------------------------------------
+  private readonly writeReviewLink = this.page.locator('.jdgm-write-rev-link').filter({ visible: true }).first();
+  private readonly reviewForm = this.page.locator('.jdgm-form').first();
+
+  async hasWriteReviewLink(): Promise<boolean> {
+    return (await this.writeReviewLink.count()) > 0;
+  }
+
+  async openReviewForm(): Promise<void> {
+    await this.writeReviewLink.scrollIntoViewIfNeeded().catch(() => {});
+    await this.writeReviewLink.click({ force: true }).catch(() => {});
+    await this.reviewForm.waitFor({ state: 'visible', timeout: 6_000 }).catch(() => {});
+  }
+
+  async isReviewFormOpen(): Promise<boolean> {
+    return this.reviewForm
+      .waitFor({ state: 'visible', timeout: 5_000 })
+      .then(() => true)
+      .catch(() => false);
+  }
+
   // --- Reviews (Judge.me) ---------------------------------------------------
   private readonly reviewWidget = this.page.locator('.jdgm-rev-widg, #judgeme_product_reviews').first();
 
