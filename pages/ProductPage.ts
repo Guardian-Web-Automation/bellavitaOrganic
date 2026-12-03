@@ -532,6 +532,79 @@ export class ProductPage extends BasePage {
       .catch(() => {});
   }
 
+  // --- Reviews (Judge.me) ---------------------------------------------------
+  private readonly reviewWidget = this.page.locator('.jdgm-rev-widg, #judgeme_product_reviews').first();
+
+  async scrollToReviews(): Promise<void> {
+    await this.reviewWidget.scrollIntoViewIfNeeded().catch(() => {});
+    await this.reviewWidget.locator('.jdgm-histogram__row, .jdgm-rev').first().waitFor({ state: 'attached', timeout: 12_000 }).catch(() => {});
+    await this.page.waitForTimeout(1_500);
+  }
+
+  async reviewAverage(): Promise<number> {
+    const txt = await this.reviewWidget.locator('.jdgm-rev-widg__summary-average, [class*="average" i]').first().innerText().catch(() => '');
+    const m = txt.match(/\d(?:\.\d+)?/);
+    return m ? parseFloat(m[0]) : -1;
+  }
+
+  async reviewTotalCount(): Promise<number> {
+    const txt = await this.reviewWidget.locator('.jdgm-rev-widg__summary-text, [class*="summary-text" i]').first().innerText().catch(() => '');
+    const m = txt.match(/([\d,]+)\s*review/i);
+    return m ? parseInt(m[1].replace(/,/g, ''), 10) : -1;
+  }
+
+  /** Histogram counts [5-star, 4-star, 3-star, 2-star, 1-star]. */
+  async reviewHistogramCounts(): Promise<number[]> {
+    const texts = await this.reviewWidget
+      .locator('.jdgm-histogram__row .jdgm-histogram__frequency, .jdgm-histogram__row [class*="frequency" i]')
+      .allInnerTexts()
+      .catch(() => [] as string[]);
+    return texts.map((t) => parseInt((t.match(/\d[\d,]*/) ?? ['0'])[0].replace(/,/g, ''), 10));
+  }
+
+  async reviewCardCount(): Promise<number> {
+    return this.reviewWidget.locator('.jdgm-rev').count();
+  }
+
+  async hasLoadMore(): Promise<boolean> {
+    return (await this.reviewWidget.locator('.jdgm-paginate__load-more, [class*="load-more" i]').filter({ visible: true }).count()) > 0;
+  }
+
+  async clickLoadMore(): Promise<void> {
+    await this.reviewWidget.locator('.jdgm-paginate__load-more, [class*="load-more" i]').filter({ visible: true }).first().click({ force: true }).catch(() => {});
+    await this.page.waitForTimeout(1_500);
+  }
+
+  async selectReviewSortIndex(index: number): Promise<void> {
+    const sel = this.reviewWidget.locator('.jdgm-sort-dropdown, select').first();
+    const values = await sel.locator('option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value)).catch(() => [] as string[]);
+    if (values[index] !== undefined) {
+      await sel.selectOption(values[index]).catch(() => {});
+      await sel.dispatchEvent('change').catch(() => {});
+      await this.page.waitForTimeout(1_500);
+    }
+  }
+
+  async firstReviewText(): Promise<string> {
+    return (await this.reviewWidget.locator('.jdgm-rev__body, .jdgm-rev').first().innerText().catch(() => '')).trim().slice(0, 80);
+  }
+
+  async reviewBodies(): Promise<string[]> {
+    return (await this.reviewWidget.locator('.jdgm-rev__body').allInnerTexts().catch(() => [] as string[])).map((t) => t.trim());
+  }
+
+  /** Unique review ids (from data-review-id) of the loaded review cards. */
+  async reviewIds(): Promise<string[]> {
+    return this.reviewWidget
+      .locator('.jdgm-rev')
+      .evaluateAll((revs) =>
+        revs
+          .map((r) => r.getAttribute('data-review-id') || r.id || '')
+          .filter(Boolean)
+      )
+      .catch(() => [] as string[]);
+  }
+
   // --- Promotional banner ---------------------------------------------------
   private readonly promoBanner = this.main
     .locator('a[href*="/collections/"]')

@@ -746,4 +746,73 @@ test.describe('11 Product Detail Page — Mobile', () => {
     test.skip(handles.length === 0, 'no recommendation cards');
     expect(handles, `recommendations should not include ${PRIMARY}`).not.toContain(PRIMARY);
   });
+
+  // ---------------------------------------------------------------------------
+  // Batch D2 — Reviews display (Judge.me): histogram, average, sort, Load More.
+  // ---------------------------------------------------------------------------
+
+  test('BV_PDP_POS_085 — the star histogram counts sum to the review total', async ({ productPage }) => {
+    await productPage.openByHandle(PRIMARY);
+    await productPage.scrollToReviews();
+    const counts = await productPage.reviewHistogramCounts();
+    const total = await productPage.reviewTotalCount();
+    test.skip(counts.length < 5 || total < 0, 'reviews widget / histogram not available');
+    expect(counts.reduce((a, b) => a + b, 0), `histogram ${counts.join(',')} vs total ${total}`).toBe(total);
+  });
+
+  test('BV_PDP_POS_086 — the average rating equals the weighted histogram average', async ({ productPage }) => {
+    await productPage.openByHandle(PRIMARY);
+    await productPage.scrollToReviews();
+    const counts = await productPage.reviewHistogramCounts();
+    const total = await productPage.reviewTotalCount();
+    const avg = await productPage.reviewAverage();
+    test.skip(counts.length < 5 || total <= 0 || avg < 0, 'reviews widget not available');
+    const weighted = (5 * counts[0] + 4 * counts[1] + 3 * counts[2] + 2 * counts[3] + 1 * counts[4]) / total;
+    expect(Math.abs(weighted - avg), `weighted ${weighted.toFixed(2)} vs shown ${avg}`).toBeLessThanOrEqual(0.1);
+  });
+
+  test('BV_PDP_EDG_021 — the title rating agrees with the reviews section', async ({ productPage }) => {
+    await productPage.openByHandle(PRIMARY);
+    const titleRating = await productPage.titleRating();
+    await productPage.scrollToReviews();
+    const avg = await productPage.reviewAverage();
+    test.skip(titleRating < 0 || avg < 0, 'rating not shown in both places');
+    // The header rating and the reviews-section average read from one source.
+    expect(Math.abs(titleRating - avg), `title ${titleRating} vs reviews ${avg}`).toBeLessThanOrEqual(0.1);
+  });
+
+  test('BV_PDP_POS_090 — changing the review sort reorders the list', async ({ productPage }) => {
+    await productPage.openByHandle(PRIMARY);
+    await productPage.scrollToReviews();
+    test.skip((await productPage.reviewCardCount()) < 2, 'not enough reviews to reorder');
+    const before = await productPage.firstReviewText();
+
+    await productPage.selectReviewSortIndex(2);
+    await expect.poll(() => productPage.firstReviewText(), { timeout: 10_000 }).not.toBe(before);
+  });
+
+  test('BV_PDP_POS_091 — Load More loads additional reviews', async ({ productPage }) => {
+    await productPage.openByHandle(PRIMARY);
+    await productPage.scrollToReviews();
+    test.skip(!(await productPage.hasLoadMore()), 'no Load More control (all reviews already shown)');
+    const before = await productPage.reviewCardCount();
+
+    await productPage.clickLoadMore();
+    await expect.poll(() => productPage.reviewCardCount(), { timeout: 12_000 }).toBeGreaterThan(before);
+  });
+
+  test('BV_PDP_EDG_092 — paging reviews loads them without duplicates', async ({ productPage }) => {
+    await productPage.openByHandle(PRIMARY);
+    await productPage.scrollToReviews();
+    test.skip(!(await productPage.hasLoadMore()), 'no Load More control');
+
+    // Load a few pages and confirm no review is loaded twice (by review id;
+    // different reviewers may share identical short body text).
+    for (let i = 0; i < 4 && (await productPage.hasLoadMore()); i++) {
+      await productPage.clickLoadMore();
+    }
+    const ids = await productPage.reviewIds();
+    test.skip(ids.length < 2, 'review ids not available');
+    expect(new Set(ids).size, 'each loaded review should appear once').toBe(ids.length);
+  });
 });
