@@ -416,6 +416,122 @@ export class ProductPage extends BasePage {
     return this.packInputs.evaluateAll((ins) => ins.findIndex((i) => (i as HTMLInputElement).checked)).catch(() => -1);
   }
 
+  // --- Content accordions (.frag-col-item <details>) ------------------------
+  // Scope to VISIBLE items — the theme renders duplicate (mobile/desktop) copies.
+  private readonly accordions = this.page
+    .locator('.product details.frag-col-item, .product .frag-col-item')
+    .filter({ visible: true });
+
+  async accordionCount(): Promise<number> {
+    return this.accordions.count();
+  }
+
+  async isAccordionOpen(index: number): Promise<boolean> {
+    return this.accordions
+      .nth(index)
+      .evaluate((d) => (d as HTMLDetailsElement).open || /open|active/.test(d.className))
+      .catch(() => false);
+  }
+
+  async toggleAccordion(index: number): Promise<void> {
+    await this.accordions.nth(index).locator('summary').first().click({ force: true }).catch(() => {});
+    await this.page.waitForTimeout(500);
+  }
+
+  private accordionByText(name: string | RegExp) {
+    const re = typeof name === 'string' ? new RegExp(name, 'i') : name;
+    return this.page
+      .locator('.product details.frag-col-item, .product .frag-col-item')
+      .filter({ has: this.page.locator('summary').filter({ hasText: re }) })
+      .filter({ visible: true })
+      .first();
+  }
+
+  async isAccordionOpenByText(name: string | RegExp): Promise<boolean> {
+    return this.accordionByText(name)
+      .evaluate((d) => (d as HTMLDetailsElement).open || /open|active/.test(d.className))
+      .catch(() => false);
+  }
+
+  async toggleAccordionByText(name: string | RegExp): Promise<void> {
+    await this.accordionByText(name).locator('summary').first().click({ force: true }).catch(() => {});
+    await this.page.waitForTimeout(500);
+  }
+
+  // --- Best Selling Combos (.bsc-card) --------------------------------------
+  private readonly comboCards = this.page.locator('.bsc-card');
+
+  async comboCardCount(): Promise<number> {
+    return this.comboCards.count();
+  }
+
+  /** All money values (cents) printed on the nth combo card. */
+  async comboMoniesCents(index: number): Promise<number[]> {
+    const txt = (await this.comboCards.nth(index).innerText().catch(() => '')).replace(/\s+/g, ' ');
+    return (txt.match(/₹\s*([\d,]+(?:\.\d+)?)/g) ?? []).map((s) => ProductPage.toCents(s)).filter((n) => n > 0);
+  }
+
+  /** Tap ADD TO CART on the nth combo card. */
+  async addCombo(index: number): Promise<void> {
+    const before = await this.page
+      .evaluate(async () => (await (await fetch('/cart.js')).json()).item_count as number)
+      .catch(() => 0);
+    const add = this.comboCards.nth(index).locator('.bsc-card__atc-btn, button, add-to-cart').filter({ visible: true }).first();
+    await add.evaluate((el) => {
+      const inner = (el.querySelector('.button, button, a') as HTMLElement) || (el as HTMLElement);
+      inner.click();
+    }).catch(() => {});
+    await this.page
+      .waitForFunction(async (b) => (await (await fetch('/cart.js')).json()).item_count > b, before, { timeout: 20_000 })
+      .catch(() => {});
+  }
+
+  // --- You May Also Like (product-recommendations) --------------------------
+  private readonly recoContainer = this.page.locator('product-recommendations, [class*="recommend" i]').first();
+
+  /** Scroll the recommendations into view so a lazy section renders its cards. */
+  private async ensureReco(): Promise<void> {
+    await this.recoContainer.scrollIntoViewIfNeeded().catch(() => {});
+    await this.recoContainer.locator('a[href*="/products/"]').first().waitFor({ state: 'attached', timeout: 10_000 }).catch(() => {});
+  }
+
+  async recoHandles(): Promise<string[]> {
+    await this.ensureReco();
+    const hrefs = await this.recoContainer
+      .locator('a[href*="/products/"]')
+      .evaluateAll((as) => (as as HTMLAnchorElement[]).map((a) => a.getAttribute('href') ?? ''))
+      .catch(() => [] as string[]);
+    return [...new Set(hrefs.map((h) => h.split('/products/')[1]?.split('?')[0] ?? '').filter(Boolean))];
+  }
+
+  async clickRecoImage(index: number): Promise<void> {
+    await this.ensureReco();
+    await this.recoContainer
+      .locator('a[href*="/products/"]')
+      .nth(index)
+      .evaluate((a) => (a as HTMLAnchorElement).click())
+      .catch(() => {});
+  }
+
+  async addReco(index: number): Promise<void> {
+    await this.ensureReco();
+    const before = await this.page
+      .evaluate(async () => (await (await fetch('/cart.js')).json()).item_count as number)
+      .catch(() => 0);
+    const card = this.recoContainer.locator('.card-wrapper, [class*="card" i]').nth(index);
+    const add = card.locator('add-to-cart, button[name="add"]').filter({ visible: true }).first();
+    await add
+      .evaluate((el) => {
+        const inner = (el.querySelector('.button, button, a') as HTMLElement) || (el as HTMLElement);
+        inner.scrollIntoView({ block: 'center' });
+        inner.click();
+      })
+      .catch(() => {});
+    await this.page
+      .waitForFunction(async (b) => (await (await fetch('/cart.js')).json()).item_count > b, before, { timeout: 20_000 })
+      .catch(() => {});
+  }
+
   // --- Promotional banner ---------------------------------------------------
   private readonly promoBanner = this.main
     .locator('a[href*="/collections/"]')

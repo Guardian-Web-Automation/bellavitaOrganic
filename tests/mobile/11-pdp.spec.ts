@@ -658,4 +658,92 @@ test.describe('11 Product Detail Page — Mobile', () => {
     const t1 = await sticky.innerText().catch(() => '');
     expect(t1).not.toBe(t0);
   });
+
+  // ---------------------------------------------------------------------------
+  // Batch D1 — content accordions, Best Selling Combos, You May Also Like.
+  // ---------------------------------------------------------------------------
+
+  test('BV_PDP_POS_078 — tapping an accordion expands it', async ({ productPage }) => {
+    await productPage.openByHandle(PRIMARY);
+    await expect.poll(() => productPage.accordionCount(), { timeout: 15_000 }).toBeGreaterThan(0);
+    const idx = 0;
+    const openBefore = await productPage.isAccordionOpen(idx);
+    await productPage.toggleAccordion(idx);
+    await expect.poll(() => productPage.isAccordionOpen(idx), { timeout: 8_000 }).toBe(!openBefore);
+  });
+
+  test('BV_PDP_POS_079 — tapping an expanded accordion collapses it', async ({ productPage }) => {
+    await productPage.openByHandle(PRIMARY);
+    await expect.poll(() => productPage.accordionCount(), { timeout: 15_000 }).toBeGreaterThan(0);
+    const idx = 0;
+    // Ensure it is open, then toggle closed.
+    if (!(await productPage.isAccordionOpen(idx))) await productPage.toggleAccordion(idx);
+    await expect.poll(() => productPage.isAccordionOpen(idx), { timeout: 8_000 }).toBeTruthy();
+    await productPage.toggleAccordion(idx);
+    await expect.poll(() => productPage.isAccordionOpen(idx), { timeout: 8_000 }).toBeFalsy();
+  });
+
+  test('BV_PDP_EDG_080 — a non-first accordion opens independently', async ({ productPage }) => {
+    await productPage.openByHandle(PRIMARY);
+    await expect.poll(() => productPage.accordionCount(), { timeout: 15_000 }).toBeGreaterThan(1);
+
+    // A second, distinct accordion opens on its own (POS_078/079 cover the first).
+    expect(await productPage.isAccordionOpen(1)).toBeFalsy();
+    await productPage.toggleAccordion(1);
+    await expect.poll(() => productPage.isAccordionOpen(1), { timeout: 8_000 }).toBeTruthy();
+  });
+
+  test('BV_PDP_POS_057 — a combo card’s struck total equals its constituent prices', async ({ productPage }) => {
+    await productPage.openByHandle(PRIMARY);
+    await expect.poll(() => productPage.comboCardCount(), { timeout: 15_000 }).toBeGreaterThan(0);
+    const monies = await productPage.comboMoniesCents(0);
+    test.skip(monies.length < 3, 'combo card does not expose enough price figures');
+    // There exist two constituent prices that sum to the struck total.
+    let found = false;
+    for (let i = 0; i < monies.length && !found; i++) {
+      for (let j = i + 1; j < monies.length && !found; j++) {
+        if (monies.some((m) => Math.abs(m - (monies[i] + monies[j])) <= 100)) found = true;
+      }
+    }
+    expect(found, `no constituent pair sums to a shown total: ${monies.join(',')}`).toBeTruthy();
+  });
+
+  test('BV_PDP_POS_058 — adding a combo populates the cart', async ({ homePage, productPage, cartDrawer }) => {
+    await homePage.open();
+    await cartDrawer.clear();
+    await productPage.openByHandle(PRIMARY);
+    await expect.poll(() => productPage.comboCardCount(), { timeout: 15_000 }).toBeGreaterThan(0);
+
+    await productPage.addCombo(0);
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
+  });
+
+  test('BV_PDP_POS_115 — adding a recommendation populates the cart', async ({ homePage, productPage, cartDrawer }) => {
+    await homePage.open();
+    await cartDrawer.clear();
+    await productPage.openByHandle(PRIMARY);
+    const handles = await productPage.recoHandles();
+    test.skip(handles.length === 0, 'no recommendation cards');
+
+    await productPage.addReco(0);
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
+  });
+
+  test('BV_PDP_POS_116 — tapping a recommendation image opens its PDP', async ({ productPage, page }) => {
+    await productPage.openByHandle(PRIMARY);
+    const handles = await productPage.recoHandles();
+    test.skip(handles.length === 0, 'no recommendation cards');
+
+    await productPage.clickRecoImage(0);
+    await page.waitForURL(/\/products\//, { timeout: 15_000 });
+    expect(page.url()).not.toMatch(new RegExp(`/products/${PRIMARY}(\\?|$)`));
+    expect((await productPage.titleText()).length).toBeGreaterThan(0);
+  });
+
+  test('BV_PDP_EDG_117 — recommendations exclude the current product', async ({ productPage }) => {
+    await productPage.openByHandle(PRIMARY);
+    const handles = await productPage.recoHandles();
+    test.skip(handles.length === 0, 'no recommendation cards');
+    expect(handles, `recommendations should not include ${PRIMARY}`).not.toContain(PRIMARY);
+  });
 });
