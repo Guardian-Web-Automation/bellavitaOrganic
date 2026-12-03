@@ -486,6 +486,38 @@ export class ProductPage extends BasePage {
       .catch(() => {});
   }
 
+  /** Visible text of the nth combo card (upper-cased, whitespace-collapsed). */
+  async comboText(index: number): Promise<string> {
+    return (await this.comboCards.nth(index).innerText().catch(() => ''))
+      .replace(/\s+/g, ' ')
+      .toUpperCase();
+  }
+
+  /** Product handles linked from the nth combo card's constituent rows. */
+  async comboConstituentHandles(index: number): Promise<string[]> {
+    const hrefs = await this.comboCards
+      .nth(index)
+      .locator('a[href*="/products/"]')
+      .evaluateAll((els) =>
+        els.map((a) => (a as HTMLAnchorElement).getAttribute('href') || ''),
+      )
+      .catch(() => [] as string[]);
+    const handles = hrefs
+      .map((h) => (h.match(/\/products\/([^/?#]+)/) || [])[1])
+      .filter((h): h is string => Boolean(h));
+    return [...new Set(handles)];
+  }
+
+  /** Tap the nth constituent row of a combo card; returns whether navigation occurred. */
+  async tapComboConstituent(cardIndex: number, rowIndex: number): Promise<boolean> {
+    const link = this.comboCards.nth(cardIndex).locator('a[href*="/products/"]').nth(rowIndex);
+    if ((await link.count()) === 0) return false;
+    await link.scrollIntoViewIfNeeded().catch(() => {});
+    await link.click({ force: true }).catch(() => {});
+    await this.page.waitForLoadState('domcontentloaded').catch(() => {});
+    return true;
+  }
+
   // --- You May Also Like (product-recommendations) --------------------------
   private readonly recoContainer = this.page.locator('product-recommendations, [class*="recommend" i]').first();
 
