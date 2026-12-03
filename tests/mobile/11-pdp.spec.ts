@@ -251,4 +251,148 @@ test.describe('11 Product Detail Page — Mobile', () => {
     expect(await cartDrawer.firstLineItemQuantity()).toBe('3');
     expect(await cartDrawer.lineItemCount()).toBe(1);
   });
+
+  // ---------------------------------------------------------------------------
+  // Batch B — price-breakup popup (.frag-offer-sheet), Bellacash, promo banner.
+  // Opened by the prepaid bar; shows MRP, product discount, prepaid discount
+  // (5%), free shipping, the Bella Cash earn and the final price.
+  // ---------------------------------------------------------------------------
+
+  test('BV_PDP_POS_039 — the prepaid bar opens the price-breakup popup', async ({ productPage }) => {
+    await productPage.openByHandle(PRIMARY);
+    test.skip(!(await productPage.hasPrepaidBar()), 'no prepaid bar on this product');
+    await productPage.openPriceBreakup();
+    expect(await productPage.isPriceBreakupOpen()).toBeTruthy();
+    expect(await productPage.breakupFinalCents()).toBeGreaterThan(0);
+    expect(await productPage.breakupMrpCents()).toBeGreaterThan(0);
+    expect(await productPage.breakupBellaCashCents()).toBeGreaterThan(0);
+    expect((await productPage.breakupText()).toLowerCase()).toContain('add to cart');
+  });
+
+  test('BV_PDP_POS_040 — the popup breakup lines sum to the final price', async ({ productPage }) => {
+    await productPage.openByHandle(PRIMARY);
+    test.skip(!(await productPage.hasPrepaidBar()), 'no prepaid bar');
+    await productPage.openPriceBreakup();
+    const mrp = await productPage.breakupMrpCents();
+    const prodDisc = await productPage.breakupProductDiscountCents();
+    const prepaid = await productPage.breakupPrepaidDiscountCents();
+    const final = await productPage.breakupFinalCents();
+    test.skip([mrp, prodDisc, prepaid, final].some((v) => v < 0), 'popup lines not all present');
+    // MRP - product discount - prepaid discount (+ free shipping) = final price.
+    expect(Math.abs(mrp - prodDisc - prepaid - final), `${mrp}-${prodDisc}-${prepaid} vs ${final}`).toBeLessThanOrEqual(5);
+  });
+
+  test('BV_PDP_EDG_041 — popup product-discount % matches its rupee reduction', async ({ productPage }) => {
+    await productPage.openByHandle(PRIMARY);
+    test.skip(!(await productPage.hasPrepaidBar()), 'no prepaid bar');
+    await productPage.openPriceBreakup();
+    const mrp = await productPage.breakupMrpCents();
+    const prodDisc = await productPage.breakupProductDiscountCents();
+    const pct = await productPage.breakupProductDiscountPercent();
+    test.skip(mrp <= 0 || prodDisc <= 0 || pct < 0, 'popup discount lines not present');
+    const computed = (prodDisc / mrp) * 100;
+    expect(Math.abs(computed - pct), `computed ${computed.toFixed(1)}% vs shown ${pct}%`).toBeLessThanOrEqual(1);
+  });
+
+  test('BV_PDP_EDG_042 — popup prepaid discount is 5% of the selling price', async ({ productPage }) => {
+    await productPage.openByHandle(PRIMARY);
+    test.skip(!(await productPage.hasPrepaidBar()), 'no prepaid bar');
+    await productPage.openPriceBreakup();
+    const mrp = await productPage.breakupMrpCents();
+    const prodDisc = await productPage.breakupProductDiscountCents();
+    const prepaid = await productPage.breakupPrepaidDiscountCents();
+    test.skip(mrp <= 0 || prodDisc <= 0 || prepaid <= 0, 'popup lines not present');
+    const selling = mrp - prodDisc; // the sale price
+    const expected = Math.round(selling * 0.05);
+    expect(Math.abs(prepaid - expected), `prepaid ${prepaid} vs 5% of ${selling} = ${expected}`).toBeLessThanOrEqual(100);
+  });
+
+  test('BV_PDP_EDG_043 — the popup shows free shipping', async ({ productPage }) => {
+    await productPage.openByHandle(PRIMARY);
+    test.skip(!(await productPage.hasPrepaidBar()), 'no prepaid bar');
+    await productPage.openPriceBreakup();
+    expect(await productPage.breakupShippingIsFree()).toBeTruthy();
+  });
+
+  test('BV_PDP_EDG_044 — the Bella Cash matches between the page and the popup', async ({ productPage, page }) => {
+    await productPage.openByHandle(PRIMARY);
+    // On this store the Bella Cash is stated only inside the popup (no separate
+    // page line), so a page-vs-popup comparison is not exercisable.
+    const pageBella = page.locator('.product').getByText(/bella ?cash/i).first();
+    test.skip(!(await pageBella.count()), 'no separate Bella Cash line on the PDP body (only in the popup)');
+    await productPage.openPriceBreakup();
+    const popup = await productPage.breakupBellaCashCents();
+    const pageTxt = await pageBella.innerText();
+    const pageCents = Math.round(parseFloat((pageTxt.replace(/,/g, '').match(/\d+(?:\.\d+)?/) ?? ['0'])[0]) * 100);
+    expect(Math.abs(popup - pageCents)).toBeLessThanOrEqual(100);
+  });
+
+  test('BV_PDP_POS_045 — Add to Cart inside the popup adds the product', async ({ homePage, productPage, cartDrawer }) => {
+    await homePage.open();
+    await cartDrawer.clear();
+    await productPage.openByHandle(PRIMARY);
+    test.skip(!(await productPage.hasPrepaidBar()), 'no prepaid bar');
+    await productPage.openPriceBreakup();
+    await productPage.addToCartFromPopup();
+    await expect.poll(() => cartDrawer.itemCount(), { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
+  });
+
+  test('BV_PDP_POS_046 — closing the popup leaves the badge unchanged and the page interactive', async ({ homePage, productPage, cartDrawer, headerComponent }) => {
+    await homePage.open();
+    await cartDrawer.clear();
+    await productPage.openByHandle(PRIMARY);
+    test.skip(!(await productPage.hasPrepaidBar()), 'no prepaid bar');
+    const badge = await headerComponent.cartBadgeCount();
+
+    await productPage.openPriceBreakup();
+    expect(await productPage.isPriceBreakupOpen()).toBeTruthy();
+
+    await productPage.closePriceBreakup();
+    await expect.poll(() => productPage.isPriceBreakupOpen(), { timeout: 8_000 }).toBeFalsy();
+    expect(await headerComponent.cartBadgeCount()).toBe(badge);
+    // The page is still interactive (the quantity selector responds).
+    await productPage.increaseQuantity();
+    await expect.poll(() => productPage.quantityValue(), { timeout: 8_000 }).toBe('2');
+  });
+
+  test('BV_PDP_EDG_026 — the price-block discount matches the popup product-discount %', async ({ productPage }) => {
+    await productPage.openByHandle(PRIMARY);
+    test.skip(!(await productPage.hasPrepaidBar()), 'no prepaid bar');
+    const badge = await productPage.galleryBadgePercent();
+    await productPage.openPriceBreakup();
+    const popupPct = await productPage.breakupProductDiscountPercent();
+    test.skip(badge < 0 || popupPct < 0, 'discount % not shown on both surfaces');
+    // Allow a 1-point rounding difference between the two surfaces.
+    expect(Math.abs(badge - popupPct), `badge ${badge}% vs popup ${popupPct}%`).toBeLessThanOrEqual(1);
+  });
+
+  test('BV_PDP_EDG_051 — the Bella Cash earn rate is ~10% across products', async ({ productPage }) => {
+    let checked = 0;
+    for (const handle of [PRIMARY, 'white-oud-unisex-perfume', 'ceo-man-perfume-office-wear-with-long-lasting-top-hints']) {
+      await productPage.openByHandle(handle);
+      if (!(await productPage.hasPrepaidBar())) continue;
+      await productPage.openPriceBreakup();
+      const mrp = await productPage.breakupMrpCents();
+      const prodDisc = await productPage.breakupProductDiscountCents();
+      const bella = await productPage.breakupBellaCashCents();
+      if (mrp > 0 && prodDisc > 0 && bella > 0) {
+        const selling = mrp - prodDisc;
+        expect(Math.abs(bella - Math.round(selling * 0.1)), `${handle}: bella ${bella} vs 10% of ${selling}`).toBeLessThanOrEqual(100);
+        checked++;
+      }
+      await productPage.closePriceBreakup();
+    }
+    test.skip(checked === 0, 'no product exposed a Bella Cash figure');
+    expect(checked).toBeGreaterThan(0);
+  });
+
+  test('BV_PDP_POS_053 — the promotional banner opens its offer page', async ({ productPage, collectionPage, page }) => {
+    await productPage.openByHandle(PRIMARY);
+    test.skip(!(await productPage.hasPromoBanner()), 'no promotional banner on this product');
+    await productPage.clickPromoBanner();
+    await page.waitForLoadState('domcontentloaded');
+    await expect(page).toHaveURL(/\/collections\//);
+    expect(page.url()).not.toMatch(/\/products\//);
+    await expect.poll(() => collectionPage.productCardCount(), { timeout: 15_000 }).toBeGreaterThan(0);
+  });
 });

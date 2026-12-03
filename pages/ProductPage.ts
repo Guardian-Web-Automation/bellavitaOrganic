@@ -264,6 +264,108 @@ export class ProductPage extends BasePage {
       .catch(() => {});
   }
 
+  // --- Price breakup popup (prepaid bar -> .frag-offer-sheet) ----------------
+  private readonly prepaidBar = this.page.locator('.pdp-best-offer-banner, [class*="best-offer" i]').first();
+  private readonly offerSheet = this.page.locator('.frag-offer-sheet').first();
+  private readonly offerSheetOpen = this.page.locator('.frag-offer-sheet--open').first();
+
+  /** Whether a prepaid bar (price-breakup trigger) is present. */
+  async hasPrepaidBar(): Promise<boolean> {
+    return (await this.prepaidBar.count()) > 0;
+  }
+
+  async openPriceBreakup(): Promise<void> {
+    await this.prepaidBar.scrollIntoViewIfNeeded().catch(() => {});
+    await this.prepaidBar.click({ force: true }).catch(() => {});
+    await this.offerSheetOpen.waitFor({ state: 'visible', timeout: 8_000 }).catch(() => {});
+  }
+
+  async isPriceBreakupOpen(): Promise<boolean> {
+    return this.offerSheetOpen
+      .waitFor({ state: 'visible', timeout: 6_000 })
+      .then(() => true)
+      .catch(() => false);
+  }
+
+  async closePriceBreakup(): Promise<void> {
+    await this.offerSheet
+      .locator('button[aria-label*="close" i], [class*="close" i], .frag-offer-sheet__close')
+      .filter({ visible: true })
+      .first()
+      .click({ force: true })
+      .catch(() => {});
+    await this.page.keyboard.press('Escape').catch(() => {});
+  }
+
+  /** Full popup text (whitespace-collapsed). */
+  async breakupText(): Promise<string> {
+    return (await this.offerSheet.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+  }
+
+  private async breakupCents(re: RegExp): Promise<number> {
+    const m = (await this.breakupText()).match(re);
+    return m ? ProductPage.toCents(m[1]) : -1;
+  }
+
+  async breakupFinalCents(): Promise<number> {
+    return this.breakupCents(/final price[^₹]*₹\s*([\d.,]+)/i);
+  }
+  async breakupMrpCents(): Promise<number> {
+    return this.breakupCents(/mrp[^₹]*₹\s*([\d.,]+)/i);
+  }
+  async breakupProductDiscountCents(): Promise<number> {
+    return this.breakupCents(/product discount[^₹]*₹\s*([\d.,]+)/i);
+  }
+  async breakupPrepaidDiscountCents(): Promise<number> {
+    return this.breakupCents(/prepaid discount[^₹]*₹\s*([\d.,]+)/i);
+  }
+  async breakupBellaCashCents(): Promise<number> {
+    return this.breakupCents(/₹\s*([\d.,]+)\s*bella\s*cash/i);
+  }
+  async breakupProductDiscountPercent(): Promise<number> {
+    const m = (await this.breakupText()).match(/(\d{1,2})\s*%\s*product discount/i);
+    return m ? parseInt(m[1], 10) : -1;
+  }
+  /** Whether the popup shows shipping as free. */
+  async breakupShippingIsFree(): Promise<boolean> {
+    return /shipping[^₹a-z]*free/i.test(await this.breakupText());
+  }
+
+  /** Tap "Add to Cart" inside the price-breakup popup (DOM-dispatch; verify via /cart.js). */
+  async addToCartFromPopup(): Promise<void> {
+    const before = await this.page
+      .evaluate(async () => (await (await fetch('/cart.js')).json()).item_count as number)
+      .catch(() => 0);
+    await this.offerSheet
+      .locator('button, [class*="atc" i]')
+      .filter({ hasText: /add to cart/i })
+      .first()
+      .evaluate((b) => (b as HTMLElement).click())
+      .catch(() => {});
+    await this.page
+      .waitForFunction(async (b) => (await (await fetch('/cart.js')).json()).item_count > b, before, { timeout: 20_000 })
+      .catch(() => {});
+  }
+
+  // --- Promotional banner ---------------------------------------------------
+  private readonly promoBanner = this.main
+    .locator('a[href*="/collections/"]')
+    .filter({ hasText: /sale|offer|birthday|buy any|₹799|₹1399/i })
+    .first();
+
+  async hasPromoBanner(): Promise<boolean> {
+    if ((await this.promoBanner.count()) > 0) return true;
+    // Some banners are image links with no text; fall back to a sale-collection link.
+    return (await this.main.locator('a[href*="/collections/"][href*="sale"]').count()) > 0;
+  }
+
+  async clickPromoBanner(): Promise<void> {
+    const banner = (await this.promoBanner.count())
+      ? this.promoBanner
+      : this.main.locator('a[href*="/collections/"][href*="sale"]').first();
+    await banner.evaluate((a) => (a as HTMLAnchorElement).click());
+  }
+
   async addToCart(): Promise<void> {
     // The add-to-cart button initialises in a disabled "loading" state
     // (aria-disabled="true"), so wait until the theme enables it before
