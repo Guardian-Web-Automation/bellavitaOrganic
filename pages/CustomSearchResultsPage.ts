@@ -9,7 +9,10 @@ import { BasePage } from './BasePage';
  * `.card-wrapper` tiles (N tiles), and Sort By / Filters controls.
  */
 export class CustomSearchResultsPage extends BasePage {
-  private readonly tiles = this.page.locator('.card-wrapper');
+  // Scope tiles to the Wizzy results grid (ul#csr-grid). A bare `.card-wrapper`
+  // also matches cards in other page sections (recommendations etc.) that render
+  // after interaction, which would inflate the count.
+  private readonly tiles = this.page.locator('#csr-grid .card-wrapper');
 
   constructor(page: Page) {
     super(page);
@@ -76,6 +79,23 @@ export class CustomSearchResultsPage extends BasePage {
       .first()
       .waitFor({ state: 'visible', timeout: 15_000 })
       .catch(() => {});
+    await this.waitForResultCountStable();
+  }
+
+  /**
+   * The Wizzy header count can render a transient page-one figure before settling
+   * on the true total; wait until two consecutive reads agree.
+   */
+  async waitForResultCountStable(timeoutMs = 8_000): Promise<number> {
+    const deadline = Date.now() + timeoutMs;
+    let last = await this.resultCount();
+    while (Date.now() < deadline) {
+      await this.page.waitForTimeout(700);
+      const now = await this.resultCount();
+      if (now === last && now > 0) return now;
+      last = now;
+    }
+    return last;
   }
 
   /** Full visible text of the first n product tiles (title included). */
@@ -250,8 +270,30 @@ export class CustomSearchResultsPage extends BasePage {
   private readonly filterPopup = this.page.locator('#csrf-popup').first();
 
   async openFilters(): Promise<void> {
+    const itemsReady = async () =>
+      this.page
+        .waitForFunction(() => document.querySelectorAll('#csrf-popup .csrf-item').length > 0, undefined, {
+          timeout: 10_000,
+        })
+        .then(() => true)
+        .catch(() => false);
+
     await this.filterButton.click({ force: true });
     await this.filterPopup.waitFor({ state: 'visible', timeout: 6_000 }).catch(() => {});
+    // The facet items render lazily via an API that can be slow/throttled under
+    // rapid runs; if they don't populate, re-toggle the panel once.
+    if (!(await itemsReady())) {
+      await this.filterButton.click({ force: true }).catch(() => {}); // close
+      await this.page.waitForTimeout(1_200);
+      await this.filterButton.click({ force: true }).catch(() => {}); // re-open
+      await this.filterPopup.waitFor({ state: 'visible', timeout: 6_000 }).catch(() => {});
+      await itemsReady();
+    }
+  }
+
+  /** Number of currently-ticked filter checkboxes. */
+  async checkedFilterCount(): Promise<number> {
+    return this.page.locator('#csrf-popup input[type="checkbox"]:checked').count().catch(() => 0);
   }
 
   async isFilterPanelOpen(): Promise<boolean> {
@@ -312,7 +354,14 @@ export class CustomSearchResultsPage extends BasePage {
   /** Tick/untick a filter and wait for the results header to settle. */
   async toggleFilter(dataFilter: string, value: string): Promise<void> {
     const before = await this.resultCount();
-    await this.filterItem(dataFilter, value).click({ force: true });
+    const item = this.filterItem(dataFilter, value);
+    await item.scrollIntoViewIfNeeded().catch(() => {});
+    // Fire the checkbox's change handler directly (items lower in the popup can
+    // be outside the scroll viewport and fail a normal click).
+    const input = item.locator('input[type="checkbox"]').first();
+    await input.dispatchEvent('click').catch(async () => {
+      await item.click({ force: true }).catch(() => {});
+    });
     await this.page
       .waitForFunction(
         (prev) => {
@@ -324,7 +373,7 @@ export class CustomSearchResultsPage extends BasePage {
         { timeout: 8_000 },
       )
       .catch(() => {});
-    await this.page.waitForTimeout(800);
+    await this.waitForResultCountStable(5_000);
   }
 
   async filterBadgeCount(): Promise<number> {
