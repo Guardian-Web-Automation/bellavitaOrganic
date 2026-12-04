@@ -4,8 +4,18 @@ on:
   # Daily at 20:30 UTC (= 02:00 IST).
   schedule:
     - cron: '30 20 * * *'
-  # Manual "Run workflow" button.
+  # Manual "Run workflow" button. Choose the scope:
+  #   smoke (default) — the curated @smoke desktop subset (~18 tests, a few minutes)
+  #   full            — the entire desktop suite (long-running)
   workflow_dispatch:
+    inputs:
+      scope:
+        description: 'Test scope to run'
+        type: choice
+        options:
+          - smoke
+          - full
+        default: smoke
 
 # Avoid overlapping scheduled + manual runs stepping on each other.
 concurrency:
@@ -46,11 +56,17 @@ jobs:
       - name: Run Playwright tests
         id: tests
         continue-on-error: true
-        # TEMPORARY SMOKE SUBSET (diagnostic): run only 5 fast desktop tests so a CI
-        # run finishes in a few minutes and we can confirm the Cloudflare/Web Bot Auth
-        # bypass works from the GitHub runner. Revert to `npx playwright test` for the
-        # full suite once CI is confirmed green.
-        run: npx playwright test --project=chromium --grep "BV_SRCH_POS_001|BV_SRCH_POS_002|BV_SRCH_POS_057|BV_SRCH_POS_069|BV_SRCH_POS_080"
+        # Daily/scheduled runs execute the curated @smoke desktop subset (fast, stable).
+        # A manual run with scope=full runs the entire desktop suite instead.
+        # Desktop only for now (the mobile project is deferred to phase 2).
+        run: |
+          if [ "${{ github.event.inputs.scope }}" = "full" ]; then
+            echo "Running the FULL desktop suite."
+            npx playwright test --project=chromium
+          else
+            echo "Running the @smoke desktop subset."
+            npx playwright test --project=chromium --grep "@smoke"
+          fi
 
       - name: Upload Playwright report
         if: ${{ always() }}

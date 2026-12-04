@@ -24,7 +24,7 @@ const CEO = 'ceo';
 test.describe('01 Search Page — Entry & Results (Desktop)', () => {
   test.describe.configure({ timeout: 120_000 });
 
-  test('BV_SRCH_POS_001 — the header search entry opens the search experience', async ({
+  test('BV_SRCH_POS_001 — the header search entry opens the search experience', { tag: '@smoke' }, async ({
     homePage,
     headerComponent,
     page,
@@ -45,7 +45,7 @@ test.describe('01 Search Page — Entry & Results (Desktop)', () => {
     expect(opened, 'typing should open the search popup with product suggestions').toBeTruthy();
   });
 
-  test('BV_SRCH_POS_002 — dismissing the search popup restores the home page', async ({
+  test('BV_SRCH_POS_002 — dismissing the search popup restores the home page', { tag: '@smoke' }, async ({
     homePage,
     headerComponent,
     page,
@@ -88,7 +88,7 @@ test.describe('01 Search Page — Entry & Results (Desktop)', () => {
     expect(reopened).toBeTruthy();
   });
 
-  test('BV_SRCH_POS_057 — the results header count matches the tiles loaded', async ({
+  test('BV_SRCH_POS_057 — the results header count matches the tiles loaded', { tag: '@smoke' }, async ({
     customSearchResultsPage,
   }) => {
     await customSearchResultsPage.open(CEO);
@@ -538,7 +538,7 @@ test.describe('01 Search Page — Sort By (Desktop)', () => {
   test.describe.configure({ timeout: 120_000 });
   const CEO = 'ceo';
 
-  test('BV_SRCH_POS_069 — the Sort control opens a menu with the 7 ordering options', async ({
+  test('BV_SRCH_POS_069 — the Sort control opens a menu with the 7 ordering options', { tag: '@smoke' }, async ({
     customSearchResultsPage,
   }) => {
     await customSearchResultsPage.open(CEO);
@@ -550,7 +550,7 @@ test.describe('01 Search Page — Sort By (Desktop)', () => {
     }
   });
 
-  test('BV_SRCH_POS_070 — Price: Low to High orders the grid non-decreasing', async ({
+  test('BV_SRCH_POS_070 — Price: Low to High orders the grid non-decreasing', { tag: '@smoke' }, async ({
     customSearchResultsPage,
   }) => {
     await customSearchResultsPage.open(CEO);

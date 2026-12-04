@@ -22,7 +22,7 @@ import { test, expect } from '../fixtures/pages';
 test.describe('05 Shop All Products — Smoke', () => {
   test.describe.configure({ timeout: 120_000 });
 
-  test('BV_SHOP_POS_001 — page loads with breadcrumb, heading, controls, chips and grid', async ({
+  test('BV_SHOP_POS_001 — page loads with breadcrumb, heading, controls, chips and grid', { tag: '@smoke' }, async ({
     collectionPage,
     page,
   }) => {
@@ -73,7 +73,7 @@ test.describe('05 Shop All Products — Smoke', () => {
     await expect.poll(signature, { timeout: 10_000 }).not.toBe(before);
   });
 
-  test('BV_SHOP_POS_029 — first card image opens its matching PDP', async ({
+  test('BV_SHOP_POS_029 — first card image opens its matching PDP', { tag: '@smoke' }, async ({
     collectionPage,
     productPage,
     page,
@@ -127,7 +127,7 @@ test.describe('05 Shop All Products — Smoke', () => {
   // Batch A — breadcrumb, category chips, card anatomy, add-to-cart, navigation.
   // ---------------------------------------------------------------------------
 
-  test('BV_SHOP_POS_002 — breadcrumb Home link returns to the home page', async ({
+  test('BV_SHOP_POS_002 — breadcrumb Home link returns to the home page', { tag: '@smoke' }, async ({
     collectionPage,
     homePage,
     page,
@@ -263,7 +263,7 @@ test.describe('05 Shop All Products — Smoke', () => {
     test.skip(!verified, 'No card with a Bellacash earn line currently shown');
   });
 
-  test('BV_SHOP_UI_025 — card star rating is within 0..5', async ({ collectionPage }) => {
+  test('BV_SHOP_UI_025 — card star rating is within 0..5', { tag: '@smoke' }, async ({ collectionPage }) => {
     await collectionPage.openByHandle('shop-all-products');
     await expect.poll(() => collectionPage.productCardCount(), { timeout: 15_000 }).toBeGreaterThan(0);
     const rating = await collectionPage.cardRating(0);
@@ -555,7 +555,7 @@ test.describe('05 Shop All Products — Smoke', () => {
     expect(collectionPage.hasFilterParam()).toBeTruthy();
   });
 
-  test('BV_SHOP_POS_048 — Sort control opens a panel listing ordering options', async ({
+  test('BV_SHOP_POS_048 — Sort control opens a panel listing ordering options', { tag: '@smoke' }, async ({
     collectionPage,
   }) => {
     await collectionPage.openByHandle('shop-all-products');
@@ -566,7 +566,7 @@ test.describe('05 Shop All Products — Smoke', () => {
     expect(options.join(' | ').toLowerCase()).toMatch(/price.*low|low.*high/);
   });
 
-  test('BV_SHOP_POS_049 — Price low-to-high orders the grid non-decreasing', async ({
+  test('BV_SHOP_POS_049 — Price low-to-high orders the grid non-decreasing', { tag: '@smoke' }, async ({
     collectionPage,
   }) => {
     await collectionPage.openSortedByUrl('shop-all-products', 'price-ascending');

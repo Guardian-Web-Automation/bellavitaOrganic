@@ -14,7 +14,7 @@ test.describe('02 Home Page — Smoke', () => {
     await homePage.open();
   });
 
-  test('BV_HOME_POS_001 — home page loads with all major sections rendered', async ({
+  test('BV_HOME_POS_001 — home page loads with all major sections rendered', { tag: '@smoke' }, async ({
     homePage,
     page,
   }) => {
@@ -36,7 +36,7 @@ test.describe('02 Home Page — Smoke', () => {
     }
   });
 
-  test('BV_HOME_POS_008 — hero banner shows a slide with navigation controls', async ({
+  test('BV_HOME_POS_008 — hero banner shows a slide with navigation controls', { tag: '@smoke' }, async ({
     homePage,
   }) => {
     // Hero banner renders its first slide with a decoded image.
@@ -92,7 +92,7 @@ test.describe('02 Home Page — Smoke', () => {
     expect(await productPage.priceText()).toContain('299');
   });
 
-  test('BV_HOME_POS_021 — BESTSELLERS tab is active by default with cards shown', async ({
+  test('BV_HOME_POS_021 — BESTSELLERS tab is active by default with cards shown', { tag: '@smoke' }, async ({
     homePage,
   }) => {
     // BESTSELLERS is the active tab; NEW ARRIVALS is inactive.
@@ -124,7 +124,7 @@ test.describe('02 Home Page — Smoke', () => {
     expect(newArrivalTitles.join('|')).not.toBe(bestsellerTitles.join('|'));
   });
 
-  test('BV_HOME_POS_029 — tapping a bestseller card image opens its matching PDP', async ({
+  test('BV_HOME_POS_029 — tapping a bestseller card image opens its matching PDP', { tag: '@smoke' }, async ({
     homePage,
     productPage,
     page,
@@ -361,7 +361,7 @@ test.describe('02 Home Page — Smoke', () => {
     expect(await cartDrawer.cartTotalCents()).toBe(cardCents);
   });
 
-  test('BV_HOME_SEC_091 — home page is served over HTTPS with no insecure subresources', async ({
+  test('BV_HOME_SEC_091 — home page is served over HTTPS with no insecure subresources', { tag: '@smoke' }, async ({
     page,
   }) => {
     // Capture any insecure (http://) script/style/image/font subresource loaded
@@ -553,7 +553,7 @@ test.describe('02 Home Page — Smoke', () => {
     expect(newArrivals.join('|')).not.toBe(best.join('|'));
   });
 
-  test('BV_HOME_UI_033 — bestseller card shows a valid rating and review count', async ({
+  test('BV_HOME_UI_033 — bestseller card shows a valid rating and review count', { tag: '@smoke' }, async ({
     homePage,
   }) => {
     expect(await homePage.isTabActive('BESTSELLERS')).toBeTruthy();

@@ -13,7 +13,7 @@ import { test, expect } from '../fixtures/pages';
 test.describe('06 Bestsellers — Smoke', () => {
   test.describe.configure({ timeout: 120_000 });
 
-  test('BV_BEST_POS_003 — the collection is genuinely filtered to bestsellers', async ({
+  test('BV_BEST_POS_003 — the collection is genuinely filtered to bestsellers', { tag: '@smoke' }, async ({
     collectionPage,
     page,
   }) => {
