@@ -79,9 +79,22 @@ export class CartDrawer extends BasePage {
     return (await this.closeControl.count()) > 0;
   }
 
-  /** Close the drawer via its X control. */
+  /**
+   * Close the drawer by collapsing its native <details> — the same observable
+   * outcome as tapping the header X. We intentionally do NOT click a
+   * `[class*="close"]` control here: on some pages (e.g. Shop All) the mini-cart
+   * line item carries a "close/remove" control that matches that selector, and
+   * clicking it would REMOVE the item and empty the cart. Collapsing the
+   * <details> closes the drawer without ever touching the line items.
+   */
   async close(): Promise<void> {
-    await this.closeControl.evaluate((el) => (el as HTMLElement).click());
+    await this.page
+      .locator('cart-drawer details.cart-drawer-container')
+      .first()
+      .evaluate((d) => {
+        (d as HTMLDetailsElement).open = false;
+      })
+      .catch(() => {});
   }
 
   /** The empty-cart message is shown. */
@@ -119,6 +132,59 @@ export class CartDrawer extends BasePage {
   /** Whether an upsell card for the given handle exists in the drawer. */
   async hasUpsellCard(handle: string): Promise<boolean> {
     return (await this.upsellCard(handle).count()) > 0;
+  }
+
+  // Recommendation ("upsell") cards shown in the drawer, in empty and filled
+  // states: `.bb-reco-card` inside `.cart-recommendations`.
+  private readonly recoCards = this.page.locator('.cart-recommendations .bb-reco-card, #mini-cart .bb-reco-card');
+
+  async upsellCardCount(): Promise<number> {
+    return this.recoCards.count();
+  }
+
+  /** Product handles of the first `limit` upsell cards, in order. */
+  async upsellHandles(limit = 20): Promise<string[]> {
+    const hrefs = await this.recoCards
+      .locator('a[href*="/products/"]')
+      .evaluateAll((as) => (as as HTMLAnchorElement[]).map((a) => a.getAttribute('href') ?? ''));
+    return hrefs
+      .map((h) => h.split('/products/')[1]?.split('?')[0] ?? '')
+      .filter(Boolean)
+      .slice(0, limit);
+  }
+
+  /** Distinct price values (cents) on the nth upsell card, ascending [sale, MRP]. */
+  async upsellCardMoniesCents(index = 0): Promise<number[]> {
+    const texts = await this.recoCards.nth(index).locator('.money').allInnerTexts().catch(() => [] as string[]);
+    const cents = texts
+      .map((t) => (t.replace(/,/g, '').match(/\d+(?:\.\d+)?/) ?? [''])[0])
+      .filter(Boolean)
+      .map((n) => Math.round(parseFloat(n) * 100));
+    return [...new Set(cents)].sort((a, b) => a - b);
+  }
+
+  /** Whether any upsell card exposes a "VIEW PRODUCT" control (multi-variant). */
+  async hasViewProductUpsell(): Promise<boolean> {
+    return (await this.recoCards.filter({ hasText: /view product/i }).count()) > 0;
+  }
+
+  /** DOM-click the product image/link of the nth upsell card. */
+  async clickUpsellImageAt(index = 0): Promise<void> {
+    await this.recoCards
+      .nth(index)
+      .locator('a[href*="/products/"]')
+      .first()
+      .evaluate((a) => (a as HTMLAnchorElement).click());
+  }
+
+  /** Tap ADD TO CART on the nth upsell card (inner button DOM-click). */
+  async addUpsellByIndex(index = 0): Promise<void> {
+    const add = this.recoCards.nth(index).locator('add-to-cart, button[name="add"]').filter({ visible: true }).first();
+    await add.evaluate((el) => {
+      const inner = (el.querySelector('.button, button, a') as HTMLElement) || (el as HTMLElement);
+      inner.scrollIntoView({ block: 'center' });
+      inner.click();
+    });
   }
 
   /** Tap ADD TO CART on the drawer upsell card for the given product handle. */
@@ -197,6 +263,12 @@ export class CartDrawer extends BasePage {
     return (item?.product_title ?? item?.title ?? '').trim();
   }
 
+  /** Variant title (e.g. a shade or "Pack of 3") of the first cart line item. */
+  async firstLineItemVariant(): Promise<string> {
+    const item = (await this.cart()).items?.[0] as unknown as { variant_title?: string } | undefined;
+    return (item?.variant_title ?? '').trim();
+  }
+
   /**
    * Add a product to the cart by handle via Shopify's AJAX API (uses the first
    * variant). Deterministic setup for cart tests that need a known starting
@@ -247,9 +319,33 @@ export class CartDrawer extends BasePage {
   async clickFirstLineItemThumbnail(): Promise<void> {
     await this.lineItems
       .first()
-      .locator('a[href*="/products/"]')
+      .locator('a.product-image, a[href*="/products/"]')
       .first()
       .evaluate((a) => (a as HTMLAnchorElement).click());
+  }
+
+  /** DOM-click the product TITLE link on the first cart line item. */
+  async clickFirstLineItemTitle(): Promise<void> {
+    await this.lineItems
+      .first()
+      .locator('a.product-title, a[href*="/products/"]')
+      .last()
+      .evaluate((a) => (a as HTMLAnchorElement).click());
+  }
+
+  /** The /products/ handle a line item's thumbnail link points to. */
+  async firstLineItemLinkHandle(): Promise<string> {
+    const href = await this.lineItems
+      .first()
+      .locator('a[href*="/products/"]')
+      .first()
+      .getAttribute('href');
+    return (href ?? '').split('/products/')[1]?.split('?')[0] ?? '';
+  }
+
+  /** Whether the drawer's CHECKOUT control is present. */
+  async hasCheckoutButton(): Promise<boolean> {
+    return (await this.checkoutButton.count()) > 0;
   }
 
   async isOpen(): Promise<boolean> {
@@ -265,6 +361,37 @@ export class CartDrawer extends BasePage {
 
   async cartTotalCents(): Promise<number> {
     return (await this.cart()).total_price ?? 0;
+  }
+
+  /** The pre-discount total (sum of original line prices) in cents. */
+  async cartOriginalTotalCents(): Promise<number> {
+    const c = (await this.cart()) as unknown as { original_total_price?: number };
+    return c.original_total_price ?? 0;
+  }
+
+  /** Final (post-offer) line prices, in cents, in cart order. */
+  async lineFinalPricesCents(): Promise<number[]> {
+    const c = (await this.cart()) as unknown as {
+      items?: Array<{ final_line_price?: number }>;
+    };
+    return (c.items ?? []).map((i) => i.final_line_price ?? 0);
+  }
+
+  /** Original (pre-offer) line prices, in cents, in cart order. */
+  async lineOriginalPricesCents(): Promise<number[]> {
+    const c = (await this.cart()) as unknown as {
+      items?: Array<{ original_line_price?: number; price?: number; quantity?: number }>;
+    };
+    return (c.items ?? []).map(
+      (i) => i.original_line_price ?? (i.price ?? 0) * (i.quantity ?? 1)
+    );
+  }
+
+  /** Whether the nth line item is discounted (offer applied: final < original). */
+  async lineHasDiscount(index = 0): Promise<boolean> {
+    const finals = await this.lineFinalPricesCents();
+    const origs = await this.lineOriginalPricesCents();
+    return (finals[index] ?? 0) < (origs[index] ?? 0);
   }
 
   async lineItemCount(): Promise<number> {
@@ -308,6 +435,38 @@ export class CartDrawer extends BasePage {
       .catch(() => {});
   }
 
+  /** Whether the first line item's minus (decrease) control is disabled. */
+  async isFirstLineItemMinusDisabled(): Promise<boolean> {
+    return this.lineItems
+      .first()
+      .locator('button[name="minus"]')
+      .first()
+      .evaluate((b) => (b as HTMLButtonElement).disabled || b.getAttribute('aria-disabled') === 'true')
+      .catch(() => false);
+  }
+
+  /**
+   * Tap the first line item's minus (decrease) control once, then wait for
+   * /cart.js to settle (the drawer's debounced AJAX update races its re-render,
+   * so poll the authoritative count rather than reading the input).
+   */
+  async decreaseFirstLineItemQuantity(): Promise<void> {
+    const before = (await this.cart()).item_count ?? 0;
+    await this.lineItems.first().locator('button[name="minus"]').first().click({ force: true }).catch(() => {});
+    await this.page
+      .waitForFunction(
+        async (b) => {
+          const res = await fetch('/cart.js', { headers: { Accept: 'application/json' } });
+          return ((await res.json()).item_count ?? 0) !== b;
+        },
+        before,
+        { timeout: 10_000 }
+      )
+      .catch(() => {
+        /* no change (e.g. minus disabled at qty 1) is a valid outcome */
+      });
+  }
+
   async removeFirstLineItem(): Promise<void> {
     // This mini-cart has no dedicated remove control — its only removal path is
     // stepping the line's quantity to 0. Driving that through the drawer's
@@ -317,13 +476,40 @@ export class CartDrawer extends BasePage {
     // Invoke the exact same server operation deterministically instead — set
     // line 1 to quantity 0 via Shopify's cart AJAX API — then confirm the cart
     // is empty via /cart.js.
-    await this.page.evaluate(async () => {
-      await fetch('/cart/change.js', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ line: 1, quantity: 0 }),
+    // change.js can transiently return a Cloudflare HTML challenge, which would
+    // silently drop the removal; retry with a JSON check, and recover clearance
+    // once if needed.
+    // Target the line by its KEY, not its 1-based index: when an offer discount
+    // is withdrawn (e.g. dropping below a "buy 2" threshold) the remaining line's
+    // key changes and a line-index removal silently no-ops. Re-read the key each
+    // attempt and remove by id.
+    const doChange = () =>
+      this.page.evaluate(async () => {
+        for (let attempt = 0; attempt < 5; attempt++) {
+          try {
+            const cart = await (await fetch('/cart.js', { headers: { Accept: 'application/json' } })).json();
+            if (!cart.items || cart.items.length === 0) return 0;
+            const key = cart.items[0].key;
+            const res = await fetch('/cart/change.js', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+              body: JSON.stringify({ id: key, quantity: 0 }),
+            });
+            const text = await res.text();
+            if (text.trim().startsWith('{')) return JSON.parse(text).item_count;
+          } catch {
+            /* retry */
+          }
+          await new Promise((r) => setTimeout(r, 700));
+        }
+        throw new Error('/cart/change.js did not return JSON (Cloudflare challenge?)');
       });
-    });
+    try {
+      await doChange();
+    } catch {
+      await this.recoverClearance();
+      await doChange().catch(() => {});
+    }
     await this.page
       .waitForFunction(
         async () => {

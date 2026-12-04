@@ -1,4 +1,5 @@
-import { test as base } from '@playwright/test';
+import { test as base, BrowserContext } from '@playwright/test';
+import { attachWebBotAuth } from '../utils/webBotAuth';
 import { HomePage } from '../pages/HomePage';
 import { HeaderComponent } from '../pages/HeaderComponent';
 import { SearchResultsPage } from '../pages/SearchResultsPage';
@@ -26,6 +27,14 @@ type Pages = {
 };
 
 export const test = base.extend<Pages>({
+  // Attach Web Bot Auth signature headers to every test's context so first-party
+  // requests (page loads AND the Shopify AJAX cart/product endpoints) are
+  // recognised as a Cloudflare-verified bot and not challenged. Runs once per
+  // context, before any navigation. See utils/webBotAuth.ts.
+  context: async ({ context }: { context: BrowserContext }, use) => {
+    await attachWebBotAuth(context);
+    await use(context);
+  },
   homePage: async ({ page }, use) => {
     await use(new HomePage(page));
   },

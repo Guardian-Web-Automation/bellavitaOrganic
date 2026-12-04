@@ -67,12 +67,61 @@ export class HomePage extends BasePage {
   }
 
   private readonly heroNextArrow = this.heroBanner.locator('button[class*="next-"]').first();
+  private readonly heroPrevArrow = this.heroBanner.locator('button[class*="prev-"]').first();
   private readonly heroDotButtons = this.heroBanner.locator('button[class*="dot-"]');
 
   /** Advance the hero slider one slide via the right/next arrow. */
   async clickHeroNextArrow(): Promise<void> {
     await this.heroNextArrow.scrollIntoViewIfNeeded().catch(() => {});
     await this.heroNextArrow.click();
+  }
+
+  /** Move the hero slider back one slide via the left/prev arrow. */
+  async clickHeroPrevArrow(): Promise<void> {
+    await this.heroPrevArrow.scrollIntoViewIfNeeded().catch(() => {});
+    await this.heroPrevArrow.click();
+  }
+
+  /** Jump the hero slider directly to the nth dot indicator. */
+  async clickHeroDot(index: number): Promise<void> {
+    await this.heroDotButtons.nth(index).click();
+  }
+
+  /** Whether the left/prev hero arrow is disabled (used at the first slide). */
+  async isHeroPrevArrowDisabled(): Promise<boolean> {
+    return this.heroPrevArrow
+      .evaluate((b) => (b as HTMLButtonElement).disabled || b.getAttribute('aria-disabled') === 'true')
+      .catch(() => false);
+  }
+
+  /** href the hero banner artwork (first slide) links to. */
+  async heroSlideFirstHref(): Promise<string> {
+    return (await this.heroBanner.locator('a[href]').first().getAttribute('href')) ?? '';
+  }
+
+  /** Tap the hero banner artwork (its first link). */
+  async clickHeroBanner(): Promise<void> {
+    await this.heroBanner.locator('a[href]').first().evaluate((a) => (a as HTMLAnchorElement).click());
+  }
+
+  private readonly heroShopNow = this.heroBanner
+    .locator('a, button')
+    .filter({ hasText: /shop now/i })
+    .first();
+
+  /** Whether the hero shows a "SHOP NOW" call-to-action button. */
+  async hasHeroShopNow(): Promise<boolean> {
+    return (await this.heroShopNow.count()) > 0;
+  }
+
+  /** href the hero "SHOP NOW" CTA links to. */
+  async heroShopNowHref(): Promise<string> {
+    return (await this.heroShopNow.getAttribute('href')) ?? '';
+  }
+
+  /** Tap the hero "SHOP NOW" CTA. */
+  async clickHeroShopNow(): Promise<void> {
+    await this.heroShopNow.evaluate((a) => (a as HTMLElement).click());
   }
 
   /** Zero-based index of the currently active hero dot (-1 if none). */
@@ -190,7 +239,62 @@ export class HomePage extends BasePage {
     await card.scrollIntoViewIfNeeded().catch(() => {});
     await card.hover().catch(() => {});
     const add = card.locator('add-to-cart').filter({ visible: true }).first();
-    await add.click({ force: true });
+    // DOM-click the inner clickable: on the mobile viewport the fixed bottom dock
+    // overlays the lower cards and intercepts a coordinate/force click, and the
+    // custom element's own handler is bound to its inner button. Dispatching the
+    // inner button's DOM click adds to cart reliably on both viewports.
+    await add.evaluate((el) => {
+      const inner = (el.querySelector('.button, button, a') as HTMLElement) || (el as HTMLElement);
+      inner.scrollIntoView({ block: 'center' });
+      inner.click();
+    });
+  }
+
+  /** Click the product TITLE link of the nth active-tab card (vs its image). */
+  async clickActiveTabCardTitle(index: number): Promise<void> {
+    const link = this.nthActiveTabCard(index)
+      .locator('.card__heading a, a.full-unstyled-link, a[href*="/products/"]')
+      .first();
+    await link.evaluate((a) => (a as HTMLAnchorElement).click());
+  }
+
+  /**
+   * Parsed rating + review count from the nth active-tab card. Rating is the
+   * first number (e.g. 4.7); reviews is the count in "(207 Reviews)". Returns
+   * { rating: -1, reviews: -1 } when no rating block is present.
+   */
+  async activeTabCardRating(index: number): Promise<{ rating: number; reviews: number }> {
+    const txt = await this.nthActiveTabCard(index)
+      .locator('[class*="rating" i], [class*="review" i]')
+      .first()
+      .innerText()
+      .catch(() => '');
+    if (!txt) return { rating: -1, reviews: -1 };
+    const ratingMatch = txt.match(/(\d+(?:\.\d+)?)/);
+    const reviewMatch = txt.match(/([\d,]+)\s*review/i) ?? txt.match(/\(([\d,]+)/);
+    return {
+      rating: ratingMatch ? parseFloat(ratingMatch[1]) : -1,
+      reviews: reviewMatch ? parseInt(reviewMatch[1].replace(/,/g, ''), 10) : -1,
+    };
+  }
+
+  /** All distinct price values (in cents) shown on the nth active-tab card. */
+  async activeTabCardMoneyCents(index: number): Promise<number[]> {
+    const texts = await this.nthActiveTabCard(index).locator('.money, .price-item').allInnerTexts();
+    const cents = texts
+      .map((t) => (t.replace(/,/g, '').match(/\d+(?:\.\d+)?/) ?? [''])[0])
+      .filter(Boolean)
+      .map((n) => Math.round(parseFloat(n) * 100));
+    return [...new Set(cents)].sort((a, b) => a - b);
+  }
+
+  /** Visible badge/label text on the nth active-tab card (e.g. a discount %). */
+  async activeTabCardBadgeText(index: number): Promise<string> {
+    const txts = await this.nthActiveTabCard(index)
+      .locator('[class*="badge" i], [class*="discount" i], [class*="save" i], [class*="off" i]')
+      .allInnerTexts()
+      .catch(() => [] as string[]);
+    return txts.join(' ').trim();
   }
 
   /**
@@ -216,6 +320,35 @@ export class HomePage extends BasePage {
   async clickCollectionTile(handle: string): Promise<void> {
     const tile = this.page.locator(`main a[href*="/collections/${handle}"]`).first();
     await tile.evaluate((a) => (a as HTMLAnchorElement).click());
+  }
+
+  // A full-width promotional banner that links to a product (e.g. the "Ultimate
+  // Perfume Box" / Arabic-range banner below LUXURY CATEGORIES): an anchor that
+  // wraps an image and is NOT part of a product card/tab grid.
+  private readonly productBanner = this.page
+    .locator('main a[href*="/products/"]')
+    .filter({ has: this.page.locator('img') })
+    .filter({ hasNot: this.page.locator('add-to-cart') })
+    .first();
+
+  /** Whether a product-linking promotional banner is present on the homepage. */
+  async hasProductBanner(): Promise<boolean> {
+    const banner = this.page
+      .locator('main a[href*="/products/"]')
+      .filter({ has: this.page.locator('img') })
+      .filter({ hasNot: this.page.locator('add-to-cart') });
+    return (await banner.count()) > 0;
+  }
+
+  /** The product handle the promotional banner links to. */
+  async productBannerHandle(): Promise<string> {
+    const href = await this.productBanner.getAttribute('href');
+    return (href ?? '').split('/products/')[1]?.split('?')[0] ?? '';
+  }
+
+  /** Tap the product-linking promotional banner. */
+  async clickProductBanner(): Promise<void> {
+    await this.productBanner.evaluate((a) => (a as HTMLAnchorElement).click());
   }
 
   /** Click a homepage card/link pointing to a specific product handle. */
@@ -257,7 +390,13 @@ export class HomePage extends BasePage {
     await card.scrollIntoViewIfNeeded().catch(() => {});
     await card.hover().catch(() => {});
     const add = card.locator('add-to-cart').filter({ visible: true }).first();
-    await add.click({ force: true });
+    // DOM-click the inner clickable (see clickActiveTabCardAddToCart) so the add
+    // fires on the mobile viewport despite the fixed bottom-dock overlay.
+    await add.evaluate((el) => {
+      const inner = (el.querySelector('.button, button, a') as HTMLElement) || (el as HTMLElement);
+      inner.scrollIntoView({ block: 'center' });
+      inner.click();
+    });
   }
 
   /**
@@ -265,14 +404,144 @@ export class HomePage extends BasePage {
    * BESTSELLERS / LUXURY CATEGORIES / CRAZY DEALS / SHOP BY NOTES headings.
    */
   async isSectionVisible(headingText: string): Promise<boolean> {
-    const heading = this.page
-      .getByRole('heading', { name: headingText, exact: false })
-      .first();
+    // Scope to <main> so a header-nav menu item with the same label (e.g. the
+    // "CRAZY DEALS" nav link) is never mistaken for the home section itself.
+    const main = this.page.locator('main');
+    const heading = main.getByRole('heading', { name: headingText, exact: false }).first();
     await heading.scrollIntoViewIfNeeded().catch(() => {});
-    return heading
+    if (
+      await heading
+        .waitFor({ state: 'visible', timeout: 5_000 })
+        .then(() => true)
+        .catch(() => false)
+    ) {
+      return true;
+    }
+
+    // Some section titles are styled text rather than a heading element.
+    // NOTE: the home CRAZY DEALS section uses an image heading (no text/alt in
+    // <main>), so it is intentionally not detectable here — assert the other
+    // sections and treat CRAZY DEALS cards via their own (guarded) locators.
+    const text = main.getByText(headingText, { exact: false }).filter({ visible: true }).first();
+    await text.scrollIntoViewIfNeeded().catch(() => {});
+    return text
+      .waitFor({ state: 'visible', timeout: 5_000 })
+      .then(() => true)
+      .catch(() => false);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Bottom navigation (mobile-dock) — MOBILE ONLY.
+  // The theme renders a fixed bottom dock (`.mobile-dock`) on the mobile
+  // viewport with items Home (/), Shop All, Crazy Deals, Account and Get App.
+  // Each item is an anchor `.dock__item`; the current page's item carries
+  // `.dock__item--active`. The dock is not present on the desktop theme.
+  // ---------------------------------------------------------------------------
+  private readonly bottomNav = this.page.locator('.mobile-dock').first();
+
+  private bottomNavItem(label: string) {
+    return this.bottomNav
+      .locator('a.dock__item')
+      .filter({ hasText: new RegExp(`^\\s*${label}\\s*$`, 'i') })
+      .first();
+  }
+
+  /** Whether the mobile bottom navigation dock is present/visible. */
+  async isBottomNavVisible(): Promise<boolean> {
+    return this.bottomNav
       .waitFor({ state: 'visible' })
       .then(() => true)
       .catch(() => false);
+  }
+
+  /** The label of the currently active (highlighted) bottom-nav item. */
+  async activeBottomNavLabel(): Promise<string> {
+    return this.bottomNav
+      .locator('a.dock__item--active')
+      .first()
+      .innerText()
+      .then((t) => t.trim())
+      .catch(() => '');
+  }
+
+  /** href of a bottom-nav item by label (e.g. "Account" -> "/account/login"). */
+  async bottomNavHref(label: string): Promise<string> {
+    return (await this.bottomNavItem(label).getAttribute('href')) ?? '';
+  }
+
+  /** Tap a bottom-nav item by label (Home, Shop All, Crazy Deals, Account…). */
+  async clickBottomNav(label: string): Promise<void> {
+    const item = this.bottomNavItem(label);
+    await item.scrollIntoViewIfNeeded().catch(() => {});
+    // The dock is a fixed overlay; dispatch the anchor's own DOM click so the
+    // navigation follows its real href regardless of overlay stacking.
+    await item.evaluate((a) => (a as HTMLAnchorElement).click());
+  }
+
+  // ---------------------------------------------------------------------------
+  // CRAZY DEALS section — a horizontal row of deal/bundle cards. The heading is
+  // a styled title (role=heading); scope to the <section> that contains it (the
+  // mobile menu drawer also lists a "Crazy Deals" nav item, but it is not a
+  // <section>, so this does not match it).
+  // ---------------------------------------------------------------------------
+  private crazyDealsSection() {
+    // The CRAZY DEALS title is styled text (no heading role), so anchor on the
+    // visible label and take its nearest ancestor <section>. The mobile menu
+    // drawer also lists "Crazy Deals" but is not inside a <section>.
+    return this.page
+      .getByText(/crazy deals/i)
+      .filter({ visible: true })
+      .first()
+      .locator('xpath=ancestor::section[1]');
+  }
+
+  private crazyDealsCards() {
+    return this.crazyDealsSection().locator('a[href*="/products/"], a[href*="/pages/"]');
+  }
+
+  /** Distinct destination hrefs of the CRAZY DEALS cards, in order. */
+  async crazyDealsCardHrefs(): Promise<string[]> {
+    const hrefs = await this.crazyDealsCards()
+      .evaluateAll((as) => as.map((a) => (a.getAttribute('href') ?? '').split('?')[0]))
+      .catch(() => [] as string[]);
+    return [...new Set(hrefs)].filter(Boolean);
+  }
+
+  /** Tap the nth distinct CRAZY DEALS card. */
+  async clickCrazyDealsCard(index: number): Promise<void> {
+    const hrefs = await this.crazyDealsCardHrefs();
+    const href = hrefs[index];
+    const link = this.crazyDealsSection().locator(`a[href*="${href}"]`).first();
+    await link.evaluate((a) => (a as HTMLAnchorElement).click());
+  }
+
+  // The "Buy Any 3 for Rs.1298" promotional deals banner (merchandised
+  // intermittently; often absent on desktop).
+  private readonly dealsBanner1298 = this.page
+    .locator('main a[href]')
+    .filter({ hasText: /1298|3 for|buy any 3/i })
+    .first();
+
+  async hasDealsBanner1298(): Promise<boolean> {
+    return (await this.dealsBanner1298.count()) > 0;
+  }
+
+  async clickDealsBanner1298(): Promise<void> {
+    await this.dealsBanner1298.evaluate((a) => (a as HTMLAnchorElement).click());
+  }
+
+  /** Current vertical scroll position (px from top). */
+  async scrollY(): Promise<number> {
+    return this.page.evaluate(() => window.scrollY);
+  }
+
+  /** Scroll a homepage section heading into view (e.g. "CRAZY DEALS"). */
+  async scrollToSection(headingText: string): Promise<void> {
+    await this.page
+      .getByRole('heading', { name: headingText, exact: false })
+      .first()
+      .scrollIntoViewIfNeeded()
+      .catch(() => {});
   }
 
   async clickPromoBannerLink(): Promise<void> {
